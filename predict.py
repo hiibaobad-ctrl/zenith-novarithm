@@ -1,4 +1,6 @@
-﻿import argparse
+import argparse
+import hashlib
+import json
 import time
 from pathlib import Path
 
@@ -34,11 +36,29 @@ def load_costs(root):
     )
 
 
+def write_details(path, submission, train, test, probabilities, model_id, model_config):
+    details = {
+        "schema_version": 1,
+        "model_id": model_id,
+        "model_config": model_config,
+        "submission_sha256": hashlib.sha256(Path(submission).read_bytes()).hexdigest(),
+        "trained_through": str(train["listing_batch"].max()),
+        "items": {
+            str(item): {"probabilities": dict(zip(TIERS, map(float, row)))}
+            for item, row in zip(test["item_id"], probabilities)
+        },
+    }
+    path.write_text(json.dumps(details, allow_nan=False), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--dashboard-details", type=Path)
     args = parser.parse_args()
+    if args.dashboard_details and args.dashboard_details.resolve() == Path(args.out).resolve():
+        parser.error("Dashboard details and submission must use different files.")
 
     start = time.perf_counter()
     root = Path(args.data_dir)
@@ -117,6 +137,9 @@ def main():
         float_format="%.10f"
     )
 
+    if args.dashboard_details:
+        write_details(args.dashboard_details, args.out, train, test, probabilities, "e001",
+                      model.get_params())
     print("\nMean predicted tier probabilities:")
     for tier, value in zip(TIERS, probabilities.mean(axis=0)):
         print(f"{tier}: {value:.4f}")
