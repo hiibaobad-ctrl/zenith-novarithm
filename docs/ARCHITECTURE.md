@@ -29,3 +29,7 @@ The reviewer queue exposes market observations and buyer assertions in separate 
 ## Backend handoff
 
 The compatibility route POST /api/copilot/query supports Hajar's existing single-question contract. Stateful evidence review stays on /api/session and /api/turn. Local CORS is opt-in for one exact Vite loopback origin. The judge-only synthetic catalog is isolated behind --demo and always runs in rehearsal mode. See [API reference](API_REFERENCE.md) and [Integration guide](INTEGRATION_GUIDE.md).
+
+## E015 release default
+
+The official predict.py entry point defaults to frozen E002-C. It shares the E001 expected-gain classifier and uses a separate policy-benefit regressor and 0.75 intervention threshold. Data and optional snapshot handling remain local. The CSV and dashboard details contracts are unchanged. API routes are preserved. See [Final model card](FINAL_MODEL_CARD.md) and [Python compatibility](PYTHON_COMPATIBILITY.md).

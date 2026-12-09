@@ -6,7 +6,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from lightgbm import LGBMClassifier
+from lightgbm import LGBMClassifier, LGBMRegressor
+from threadpoolctl import threadpool_limits
+from novarithm.models.experts import PARAMS
+from experiments.e002c_frozen_transfer import FROZEN_THRESHOLD
 
 from novarithm.features.structured import (
     read_data,
@@ -51,115 +54,57 @@ def write_details(path, submission, train, test, probabilities, model_id, model_
     path.write_text(json.dumps(details, allow_nan=False), encoding="utf-8")
 
 
+def business_floor(frame):
+    mode = frame.get("fulfillment_mode", pd.Series("", index=frame.index)).fillna("").astype(str).str.strip()
+    rows = frame.get("n_attr_rows", pd.Series("", index=frame.index)).fillna("").astype(str).str.strip()
+    # Organizer fallback when the mode is missing. With both absent, retain approval.
+    missing_mode = pd.to_numeric(rows, errors="coerce").ne(-1)
+    return mode.eq("\u5168\u6258\u7ba1").where(mode.ne(""), missing_mode).to_numpy()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--data-dir", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--variant", choices=("e002c-policy", "e001"), default="e002c-policy")
     parser.add_argument("--dashboard-details", type=Path)
     args = parser.parse_args()
-    if args.dashboard_details and args.dashboard_details.resolve() == Path(args.out).resolve():
+    if args.dashboard_details and args.dashboard_details.resolve() == args.out.resolve():
         parser.error("Dashboard details and submission must use different files.")
-
     start = time.perf_counter()
-    root = Path(args.data_dir)
-
-    print("\n========== E001: STRUCTURED LIGHTGBM ==========")
-
-    train, test = read_data(root)
-    x_train, x_test = build_features(train, test)
-
-    tier_map = {tier: i for i, tier in enumerate(TIERS)}
-    y = train["tier"].map(tier_map)
-
-    assert y.notna().all()
-    assert set(y) == set(range(5))
-
-    print("Training rows:", len(train))
-    print("Prediction rows:", len(test))
-    print("Features:", len(x_train.columns))
-    print("Categorical features:", len(CATEGORICAL))
-
-    model = LGBMClassifier(
-        objective="multiclass",
-        num_class=5,
-        n_estimators=300,
-        learning_rate=0.04,
-        num_leaves=31,
-        max_depth=6,
-        min_child_samples=50,
-        reg_alpha=0.5,
-        reg_lambda=2.0,
-        random_state=42,
-        n_jobs=1,
-        deterministic=True,
-        force_col_wise=True,
-        verbosity=-1
-    )
-
-    model.fit(
-        x_train,
-        y,
-        categorical_feature=CATEGORICAL
-    )
-
-    probabilities = model.predict_proba(x_test)
-
-    assert list(model.classes_) == list(range(5))
-    assert probabilities.shape == (len(test), 5)
-    assert np.isfinite(probabilities).all()
-    assert np.allclose(probabilities.sum(axis=1), 1.0)
-
-    # Ranking objective
-    score = np.clip(probabilities @ GAIN / 15.0, 0, 1)
-
-    # Independent cost-sensitive decision objective
-    cost_allow, cost_reject = load_costs(root)
-
-    loss_allow = probabilities @ cost_allow
-    loss_reject = probabilities @ cost_reject
-
-    decision = np.where(
-        loss_allow <= loss_reject,
-        "\u653e\u884c",
-        "\u9a73\u56de"
-    )
-
+    train, test = read_data(args.data_dir)
+    if train.empty or test.empty or train.listing_batch.isna().any() or test.listing_batch.isna().any():
+        raise ValueError("Train and target require nonempty chronological batches.")
+    if train.listing_batch.max() >= test.listing_batch.min():
+        raise ValueError("Training batches must precede the target batches.")
+    x, xv = build_features(train, test)
+    y = train.tier.map({tier: i for i, tier in enumerate(TIERS)})
+    if set(y) != set(range(5)):
+        raise ValueError("Training requires all five official tiers and no unknown labels.")
+    allow, reject = load_costs(args.data_dir)
+    config = {"classification": PARAMS}
+    with threadpool_limits(limits=1):
+        model = LGBMClassifier(**PARAMS).fit(x, y, categorical_feature=CATEGORICAL)
+        probabilities = model.predict_proba(xv)
+        if list(model.classes_) != list(range(5)) or not np.allclose(probabilities.sum(axis=1), 1):
+            raise RuntimeError("Invalid tier probabilities.")
+        if args.variant == "e002c-policy":
+            params = {k: v for k, v in PARAMS.items() if k not in {"objective", "num_class"}}
+            margin = (reject - allow)[y.to_numpy()]
+            benefit = np.where(business_floor(train), -margin, margin)
+            learner = LGBMRegressor(**params).fit(x, benefit, categorical_feature=CATEGORICAL)
+            approved = np.logical_xor(business_floor(test), learner.predict(xv) > FROZEN_THRESHOLD)
+            config.update(intervention_regression=params, intervention_threshold=FROZEN_THRESHOLD)
+        else:
+            approved = probabilities @ allow <= probabilities @ reject
     submission = pd.DataFrame({
-        "item_id": test["item_id"],
-        "score": score,
-        "decision": decision
+        "item_id": test.item_id, "score": np.clip(probabilities @ GAIN / 15, 0, 1),
+        "decision": np.where(approved, "\u653e\u884c", "\u9a73\u56de"),
     })
-
-    submission.to_csv(
-        args.out,
-        index=False,
-        encoding="utf-8",
-        float_format="%.10f"
-    )
-
+    submission.to_csv(args.out, index=False, encoding="utf-8", float_format="%.10f")
     if args.dashboard_details:
-        write_details(args.dashboard_details, args.out, train, test, probabilities, "e001",
-                      model.get_params())
-    print("\nMean predicted tier probabilities:")
-    for tier, value in zip(TIERS, probabilities.mean(axis=0)):
-        print(f"{tier}: {value:.4f}")
-
-    print("\nDecision distribution:")
-    print(submission["decision"].value_counts())
-
-    importance = pd.Series(
-        model.booster_.feature_importance(
-            importance_type="gain"
-        ),
-        index=x_train.columns
-    ).sort_values(ascending=False)
-
-    print("\nTop 12 features by model gain:")
-    print(importance.head(12).round(2).to_string())
-
-    print("\nUnique ranking scores:", submission["score"].nunique())
-    print("Runtime seconds:", round(time.perf_counter() - start, 2))
-    print("Output:", args.out)
+        write_details(args.dashboard_details, args.out, train, test, probabilities, args.variant, config)
+    print(f"{args.variant}: {len(submission)} predictions in {time.perf_counter() - start:.2f} seconds")
 
 
 if __name__ == "__main__":

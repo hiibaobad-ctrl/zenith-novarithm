@@ -67,3 +67,13 @@ The review workflow now records the human usefulness rating, their assessment an
 The independent scorer reproduced E011's saved point values and paired percentile endpoints to floating-point precision. All nine candidate/batch scores agreed with official CLI output. Whole-shop deletion sensitivity retained the provisional E002-C primary and regularized category/merchant challenger without establishing a robust winner. See [E012 results](E012_results.md) for cohort metrics, uncertainty, top-K limitations and reproduction commands.
 
 The nine-case Copilot fixture audit and all 13 tests passed. The reviewer queue separates source observations from buyer assertions, and later explicit adjudication can revoke reversal credit. Human collection remains 0/20 interactions and 0/5 reversals. Prospective validation still requires unseen outcomes and a protocol frozen before they are available.
+
+## E014 joint ranking and economics
+
+The ranking-only hybrid led the historical equal-batch objective (0.2771 versus E002-C 0.2659). Its economic decisions were identical to E002-C and all paired objective intervals versus primary included zero. Matched evidence inside the policy learner and conservative uncertainty guards showed mixed results. Retain E002-C as frozen primary and leave adaptive gates out of deployment. The hybrid merits a prospective test when an untouched labeled cohort becomes available.
+
+See [E014 results](E014_results.md) for B03–B05 official metrics, economic decision and history strata, expected costs, paired intervals, runtime and reproduction. All 16 tests passed. No B06 data were used.
+
+## E015 final release preparation
+
+The release defaults to provisional E002-C, with E001 retained as an explicit option. E014's ranking hybrid remains an experimental candidate. The exact Python 3.9.6 verification, official validator, frontend compatibility gaps and repository audit are recorded in [E015 results](E015_results.md). Preserve the separate frontend, research and backend branches.
