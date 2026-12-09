@@ -12,6 +12,7 @@ import {
   Tooltip, XAxis, YAxis, PieChart, Pie, Cell
 } from "recharts";
 import "./App.css";
+import OpportunityMap from "./components/OpportunityMap";
 
 type Product = {
   id: string;
@@ -323,6 +324,8 @@ function App() {
               <div className="decision-foot"><ShieldCheck size={14} /> Actual decisions require the official cost-sensitive policy.</div>
             </div>
           </section>
+
+          <OpportunityMap />
 
           <section className="panel products-panel" id="products">
             <div className="panel-heading products-heading">
