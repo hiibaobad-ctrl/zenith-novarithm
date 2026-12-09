@@ -138,6 +138,13 @@ export async function requestBackend(
     }
 
     if (!response.ok) {
+      if (response.status === 400) {
+        const body: unknown = await response.json().catch(() => null);
+        if (typeof body === "object" && body !== null && "error" in body &&
+            typeof body.error === "string" && body.error.length <= 300) {
+          throw new Error(body.error);
+        }
+      }
       throw new Error(`Copilot request failed (HTTP ${response.status}).`);
     }
 

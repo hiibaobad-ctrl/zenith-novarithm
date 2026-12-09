@@ -9,6 +9,8 @@ export type Prediction = {
   tier?: string;
   run?: string;
   trainedThrough: string;
+  model?: string;
+  probabilities?: { tier: string; value: number }[];
 };
 
 export type Product = {
@@ -30,6 +32,17 @@ function readPrediction(value: unknown): Prediction | null {
   if (decision !== "放行" && decision !== "驳回" && !(decision === undefined && row.synthetic === true)) {
     throw new Error("Invalid engine decision.");
   }
+  const distribution = row.tier_probabilities === undefined ? undefined : readObject(row.tier_probabilities, "tier_probabilities");
+  const probabilities = distribution && ["S", "A", "B", "C", "D"].map(tier => {
+    const value = distribution[tier];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+      throw new Error("Invalid tier probability.");
+    }
+    return { tier, value };
+  });
+  if (probabilities && Math.abs(probabilities.reduce((sum, entry) => sum + entry.value, 0) - 1) > 1e-8) {
+    throw new Error("Tier probabilities must sum to one.");
+  }
   return {
     item: readString(row.item_id, "prediction.item_id"),
     score,
@@ -37,6 +50,8 @@ function readPrediction(value: unknown): Prediction | null {
     tier: row.predicted_tier === undefined ? undefined : readString(row.predicted_tier, "predicted_tier"),
     run: row.artifact_sha256 === undefined ? undefined : readString(row.artifact_sha256, "artifact_sha256"),
     trainedThrough: readString(row.trained_through, "trained_through"),
+    model: row.model_id == null ? undefined : readString(row.model_id, "model_id"),
+    probabilities,
   };
 }
 
@@ -81,7 +96,9 @@ export async function openSession(baseUrl?: string) {
 }
 
 export type OverrideRequest = { action: "override"; decision: "allow" | "reject"; code: string; text: string };
-export type TurnInput = string | OverrideRequest | { action: "market" };
+export type TurnInput = string | OverrideRequest | { action: "market" } |
+  { action: "challenge"; code: string } |
+  { action: "submit"; code: string; result: "pass" | "fail"; reference: string; excerpt: string };
 
 export async function productTurn(session: string, product: Product, input?: TurnInput, baseUrl?: string) {
   const fields: Record<string, string> = typeof input === "string" ? { action: "chat", text: input } : input ?? { action: "select" };
@@ -152,9 +169,15 @@ export async function productTurn(session: string, product: Product, input?: Tur
   const change = readObject(result.change, "change");
   return {
     ...response,
+    details: typeof last.details === "string" ? last.details : undefined,
     conclusion: readAssessment(trace.conclusion),
     initial: readAssessment(change.initial),
     reasons,
+    active: typeof result.active === "string" ? result.active : undefined,
+    previous: change.previous == null ? undefined : readAssessment(change.previous),
+    changeReason: typeof change.reason === "string" ? change.reason : "",
+    checks: result.checks === undefined ? [] : Object.entries(readObject(result.checks, "checks"))
+      .map(([code, name]) => ({ code, name: readString(name, "check") })),
     overrides,
     graph: readGraph(trace.nodes, trace.edges),
   };

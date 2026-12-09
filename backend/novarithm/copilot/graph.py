@@ -1,9 +1,9 @@
 """Typed, JSON-exportable evidence graph."""
 from dataclasses import asdict, dataclass
-from enum import StrEnum
+from enum import Enum
 
 
-class NodeKind(StrEnum):
+class NodeKind(str, Enum):
     PRODUCT = "product"
     CLAIM = "claim"
     LISTING = "listing_attribute"
@@ -14,7 +14,7 @@ class NodeKind(StrEnum):
     DECISION = "recommendation"
 
 
-class Relation(StrEnum):
+class Relation(str, Enum):
     ASSESSED = "assessed_for"
     SUPPORTS = "supports"
     CONTRADICTS = "contradicts"

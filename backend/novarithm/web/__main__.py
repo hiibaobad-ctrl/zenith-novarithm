@@ -4,13 +4,15 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import re
 import math
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from novarithm.copilot.__main__ import load_catalog
-from novarithm.copilot.dialogue import route
+from novarithm.copilot.domains import READ_TOPICS, commercial_evidence, commercial_priority, domain, plan_question
+from novarithm.copilot.explanations import answer_topic, commercial_context, explain, recommendation_summary
 from novarithm.copilot.market import retrieve
 from novarithm.copilot.predictions import load_predictions, prediction_for
 from novarithm.copilot.reasoning import CHECKS, assess
@@ -19,6 +21,7 @@ from .artifacts import attach_details
 from .compat import query
 from .demo import demo_data, offline_demo_market
 from .journal import Journal
+from .revision import BACKEND_RELEASE, COPILOT_REVISION
 
 STATIC = Path(__file__).with_name("static")
 
@@ -76,8 +79,11 @@ class Workspace:
         original = None
         code = values.get("code")
         question = (values.get("text") or "").strip()
+        read_topics = READ_TOPICS
+        answers = ()
         if action == "chat":
-            action, argument = route(question, state["active"])
+            plan = plan_question(question, state["active"], state.get("last_intent"))
+            action, argument, answers = plan.action, plan.argument, plan.answers
             if action == "challenge":
                 code = argument
             elif action == "submit":
@@ -85,8 +91,7 @@ class Workspace:
                 values = {"result": result, "reference": reference, "excerpt": excerpt}
             elif action == "cap":
                 values = {"limit": argument}
-            elif action not in {"explain", "attributes", "shop", "market", "graph",
-                                "conflicts", "reassess", "ranking"}:
+            elif action not in read_topics | {"market"}:
                 raise ValueError("Try asking why, about the shop, for market evidence, or to check the size chart.")
         if action == "market":
             retrieval = state["market"] = self.fetch(product["shop_main_cate"])
@@ -108,6 +113,10 @@ class Workspace:
             original = state["opened"].get(code)
             if code not in state["checks"] or result not in {"pass", "fail"} or not reference or not excerpt:
                 raise ValueError("Open a check and provide a pass/fail finding and source reference.")
+            if not re.fullmatch(r"[^\x00-\x1f\x7f]{3,120}", reference) or not any(c.isalnum() for c in reference):
+                raise ValueError("Enter a traceable source reference of 3–120 printable characters.")
+            if not 8 <= len(excerpt) <= 1000 or not any(c.isalnum() for c in excerpt):
+                raise ValueError("Provide a relevant finding of 8–1000 characters from the referenced record.")
             introduced = {"result": result, "reference": reference, "excerpt": excerpt,
                           "item_id": item, "check": code,
                           "recorded_at": datetime.now(timezone.utc).isoformat()}
@@ -118,7 +127,7 @@ class Workspace:
             override = {"decision": values["decision"], "code": code, "reason": question,
                         "recorded_at": datetime.now(timezone.utc).isoformat()}
             state["history"].append(override)
-        elif action not in {"select", "explain", "attributes", "shop", "graph", "conflicts", "reassess", "ranking"}:
+        elif action not in read_topics | {"select"}:
             raise ValueError("Unknown action.")
         trace = assess(product, state["checks"], state["market"], state["cap"],
                        prediction=self.predictions.get(item))
@@ -129,27 +138,70 @@ class Workspace:
         if overturned:
             state["opened"].pop(code)
         explanations = "; ".join(trace["decision_reasons"])
+        peers = sorted((peer for peer in self.predictions if
+                        self.products[peer]["shop_main_cate"] == product["shop_main_cate"]),
+                       key=self.ranks.__getitem__) if action == "compare" else []
+        comparison = (f"Category rank {peers.index(item) + 1} of {len(peers)} scored listings in "
+                      f"{product['shop_main_cate']}; global rank {self.ranks[item]}. " if item in peers else "")
         answer = {
-            "attributes": product["attr_vals"] or "Listing attributes are unavailable.",
+            "attributes": ("Listing attributes: " + product["attr_vals"] if product["attr_vals"] else "Listing attributes are unavailable."),
             "shop": f"Listing-day shop score band: {product.get('score_band') or 'unavailable'}.",
             "market": (retrieval or {}).get("error", "Retrieved category-level price observations. Inspect Market in the evidence graph."),
             "conflicts": ", ".join(claim["claim"] for claim in trace["claims"]
                                    if claim["status"] == "conflict") or "No contradictions among the assessed claims.",
-            "ranking": (f"Expected-gain score: {self.predictions[item]['ranking_score']:.4f}."
-                        if item in self.predictions else "No matching frozen prediction."),
+            "ranking": commercial_context(trace["commercial_prediction"]),
+            "compare": (comparison + commercial_context(trace["commercial_prediction"])
+                        if comparison else "Category rank unavailable. " + commercial_context(trace["commercial_prediction"])),
+            "sales_limit": "Observed product sales potential cannot be verified from this listing. "
+                           + commercial_context(trace["commercial_prediction"]),
             "override": "Buyer override saved separately. The assessment remains " + revised + ".",
             "challenge": ("Opened review: " + CHECKS.get(code, "")),
-        }.get(action, f"{revised.title()}. {explanations}")
+        }.get(action)
+        details = []
+
+        def render(topic):
+            if topic == "commercial_evidence":
+                details.append(commercial_evidence(trace))
+                return commercial_priority(trace)
+            if topic == "listing_uncertainty":
+                details.append(explain(trace))
+                return "Listing eligibility: " + recommendation_summary(trace)
+            rendered = answer_topic(topic, trace, active=state["active"], peer_rank=(
+                peers.index(item) + 1, len(peers), self.ranks[item]
+            ) if item in peers else None)
+            if rendered is not None:
+                return rendered
+            if topic == "ranking":
+                return commercial_context(trace["commercial_prediction"])
+            if answer is None:
+                details.append(explain(trace))
+                return recommendation_summary(trace)
+            return answer
+
+        if len(answers) > 1:
+            answer = "\n\n".join(f"{domain(topic).capitalize()}\n{render(topic)}" for topic in answers)
+        else:
+            answer = render(action)
+        if action == "submit":
+            answer = f"Before: {previous.upper()}. After: {revised.upper()}.\n" + answer
+        if action in read_topics:
+            state["last_intent"] = action if len(answers) < 2 else None
+        elif action == "market":
+            state["last_intent"] = "market_context"
         if action == "market" and previous != revised:
             answer += f" Recommendation changed to {revised}."
-        state["messages"].append({"buyer": question or action.replace("_", " ").title(), "reply": answer})
+        detail = "\n\n".join(dict.fromkeys(details))
+        message = {"buyer": question or action.replace("_", " ").title(), "reply": answer}
+        if detail:
+            message["details"] = detail
+        state["messages"].append(message)
         state["trace"] = trace
         change = {"initial": original["initial"] if original else previous or revised,
-                  "challenge": original["challenge"] if original else question if action == "challenge" else None,
+                  "previous": previous, "challenge": original["challenge"] if original else question if action == "challenge" else None,
                   "introduced": introduced, "revised": revised, "overturned": overturned,
                   "reason": opened_claim["claim"] + ": " + opened_claim["status"] if opened_claim else explanations}
         sequence = self.journal.append({"kind": action, "session": token, "item": item,
-                                        "previous": previous, "question": question, **change,
+                                        "previous": previous, "question": question, "reply": answer, "reply_details": detail, "backend_release": BACKEND_RELEASE, "copilot_revision": COPILOT_REVISION, "answer_domains": list(dict.fromkeys(domain(topic) for topic in answers)), **change,
                                         "retrieval_attempt": retrieval, "override": override, "graph": trace})
         session[item] = state
         return {"trace": trace, "rank": self.ranks.get(item), "active": state["active"],

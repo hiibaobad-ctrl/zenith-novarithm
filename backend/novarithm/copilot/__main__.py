@@ -17,7 +17,7 @@ from .predictions import load_predictions, prediction_for
 from .reasoning import CHECKS, assess
 
 FIELDS = ("item_id", "attr_vals", "shop_main_cate", "cate_code", "score_band",
-          "fulfillment_mode", "price", "has_price_ref", "is_complete", "listing_batch")
+          "fulfillment_mode", "price", "has_price_ref", "is_complete", "is_similar", "listing_batch")
 
 
 def read_rows(package, name):

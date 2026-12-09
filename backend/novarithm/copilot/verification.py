@@ -1,13 +1,13 @@
 """Verify evidence independently of the policy that consumes it."""
 from dataclasses import dataclass
 from datetime import date, datetime
-from enum import StrEnum
+from enum import Enum
 import math
 
 from .market import SERIES, series_url
 
 
-class Reliability(StrEnum):
+class Reliability(str, Enum):
     STRONG = "strong"
     WEAK = "weak"
     UNAVAILABLE = "unavailable"

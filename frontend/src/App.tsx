@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 import "./components/CopilotTools.css";
+import EvidenceReview from "./components/EvidenceReview";
 import EvidenceGraph, { MarketResearch } from "./components/EvidenceGraph";
 import OperatorOverride, { type OverrideOrigins } from "./components/OperatorOverride";
 import Opening, { ZenithMark } from "./components/Opening";
@@ -26,12 +27,15 @@ type ChatMessage = {
   uncertainty?: CopilotResponse["uncertainty"];
   missingInformation?: string[];
   traceId?: string;
+  details?: string;
 };
 
 function App() {
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
+  const [comparisonId, setComparisonId] = useState("");
+  const [sort, setSort] = useState<"rank" | "category">("rank");
   const [tour, setTour] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [page, setPage] = useState(1);
@@ -161,6 +165,7 @@ function App() {
           uncertainty: result.uncertainty,
           missingInformation: result.missing_information,
           traceId: result.trace_id,
+          details: result.details,
         });
       }
       return true;
@@ -180,6 +185,11 @@ function App() {
     void runTurn(text);
   }
 
+  const tableProducts = sort === "category"
+    ? [...products].sort((a, b) => a.category.localeCompare(b.category) ||
+      (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id.localeCompare(b.id))
+    : products;
+  const comparison = products.find(product => product.id === comparisonId && product.id !== selectedProduct?.id);
   const assessment = assessments[context];
   const journey = [
     { title: "Explore the landscape", text: "Score height shows expected ranking gain on a zero-to-one scale. Select a product node.", action: "Go to the universe", target: "universe" },
@@ -330,9 +340,28 @@ function App() {
                   {selectedProduct.attributes && <p>{selectedProduct.attributes}</p>}
                   {selectedProduct.prediction && <details className="snapshot">
                     <summary>Prediction snapshot</summary>
+                    {selectedProduct.prediction.model && <p>Model: {selectedProduct.prediction.model}</p>}
+                    {selectedProduct.prediction.probabilities && <dl aria-label="Predicted tier probabilities">
+                      {selectedProduct.prediction.probabilities.map(entry => <div key={entry.tier}>
+                        <dt>Tier {entry.tier}</dt><dd>{(entry.value * 100).toFixed(1)}%</dd>
+                      </div>)}
+                    </dl>}
                     <p>Trained through {selectedProduct.prediction.trainedThrough}</p>
                     <p>{selectedProduct.prediction.run ?? "Artifact hash unavailable"}</p>
                   </details>}
+                  <details className="snapshot">
+                    <summary>Compare on this catalog page</summary>
+                    <label>Comparison product <select value={comparison?.id ?? ""} onChange={event => setComparisonId(event.target.value)}>
+                      <option value="">Choose a listing</option>
+                      {products.filter(product => product.id !== selectedProduct.id).map(product =>
+                        <option key={product.id} value={product.id}>{product.id} · {product.category}</option>)}
+                    </select></label>
+                    {comparison && <dl aria-label="Comparison prediction">
+                      <dt>Ranking score</dt><dd>{comparison.prediction?.score.toFixed(4) ?? "Unavailable"}</dd>
+                      <dt>Global rank</dt><dd>{comparison.rank ?? "Unavailable"}</dd>
+                      <dt>Engine decision</dt><dd>{comparison.prediction?.decision ?? "Unavailable"}</dd>
+                    </dl>}
+                  </details>
                   <div className="inspector-assessment">
                     <span>Copilot recommendation</span>
                     <strong>{assessment?.conclusion.toUpperCase() ?? "Review pending"}</strong>
@@ -359,6 +388,9 @@ function App() {
                 <label className="table-search"><Search size={15} /><input aria-label="Find a product" placeholder="Find a product..." value={search} onChange={e => updateSearch(e.target.value)} /></label>
               </div>
             </div>
+            <label className="design-kicker">Sort this page <select value={sort} onChange={event => setSort(event.target.value === "category" ? "category" : "rank")}>
+              <option value="rank">Global rank</option><option value="category">Category</option>
+            </select></label>
             <div className="table-scroll">
               <table>
                 <thead>
@@ -367,7 +399,7 @@ function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {products.map(product => (
+                  {tableProducts.map(product => (
                     <tr key={product.id} className={selectedId === product.id ? "selected-row" : ""}>
                       <td><button className="filter-button" aria-pressed={selectedId === product.id} onClick={() => setSelectedId(product.id)}>{product.id}</button></td>
                       <td>{product.category}</td>
@@ -475,7 +507,10 @@ function App() {
                 engineDecision={selectedProduct.prediction?.decision} onReview={() => runTurn()} onOverride={runTurn} />
             )}
             {tool === "graph" && selectedProduct && (
-              assessments[context] ? <EvidenceGraph assessment={assessments[context]} /> : (
+              assessments[context] ? <>
+                <EvidenceReview key={context} assessment={assessments[context]} busy={copilotLoading} onTurn={runTurn} />
+                <EvidenceGraph assessment={assessments[context]} />
+              </> : (
                 <section className="copilot-tool">
                   <button className="filter-button" disabled={copilotLoading} onClick={() => void runTurn()}>Load assessment graph</button>
                 </section>
@@ -494,7 +529,11 @@ function App() {
                   )}
 
                   <div className="chat-message-content">
-                    <div className="chat-bubble">{message.text}</div>
+                    <div className="chat-bubble" style={{ whiteSpace: "pre-line" }}>{message.text}</div>
+                    {message.details && <details className="snapshot">
+                      <summary>Technical details</summary>
+                      <p style={{ whiteSpace: "pre-line" }}>{message.details}</p>
+                    </details>}
 
                     {message.evidence && message.evidence.length > 0 && (
                       <details className="chat-evidence">
