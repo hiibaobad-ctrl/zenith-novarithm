@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import "./App.css";
 import OpportunityMap from "./components/OpportunityMap";
+import { askCopilot, type CopilotEvidence, type CopilotResponse } from "./services/copilot";
 
 type Product = {
   id: string;
@@ -23,6 +24,15 @@ type Product = {
   decision: "ALLOW" | "REJECT";
   confidence: string;
   factors: string[];
+};
+
+type ChatMessage = {
+  role: "assistant" | "user";
+  text: string;
+  evidence?: CopilotEvidence[];
+  uncertainty?: CopilotResponse["uncertainty"];
+  missingInformation?: string[];
+  traceId?: string;
 };
 
 const products: Product[] = [
@@ -91,12 +101,13 @@ function App() {
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [question, setQuestion] = useState("");
-  const [messages, setMessages] = useState([
+  const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: "assistant",
-      text: "Welcome to NOVARITHM. I can help you inspect product recommendations, understand supporting evidence and examine decision uncertainty."
+      text: "Welcome to NOVARITHM. Select a product and ask about its prediction, supporting evidence, uncertainty or decision rationale."
     }
   ]);
+  const [copilotLoading, setCopilotLoading] = useState(false);
 
   const selectedProduct = products.find(p => p.id === selectedId) ?? products[0];
 
@@ -112,19 +123,46 @@ function App() {
     });
   }, [search, filter]);
 
-  function sendQuestion() {
+  async function sendQuestion() {
     const trimmed = question.trim();
-    if (!trimmed) return;
+    if (!trimmed || copilotLoading) return;
 
-    setMessages(prev => [
-      ...prev,
-      { role: "user", text: trimmed },
-      {
-        role: "assistant",
-        text: "This is a demonstration Copilot. Once the evidence and language-model services are connected, I will answer using the selected product's verified prediction factors and traceable sources. No live evidence has been retrieved."
-      }
-    ]);
     setQuestion("");
+    setMessages(prev => [...prev, { role: "user", text: trimmed }]);
+    setCopilotLoading(true);
+
+    try {
+      const result = await askCopilot({
+        product_id: selectedProduct.id,
+        question: trimmed
+      });
+
+      setMessages(prev => [
+        ...prev,
+        {
+          role: "assistant",
+          text: result.answer,
+          evidence: result.evidence,
+          uncertainty: result.uncertainty,
+          missingInformation: result.missing_information,
+          traceId: result.trace_id
+        }
+      ]);
+    } catch (error) {
+      const detail = error instanceof Error
+        ? error.message
+        : "Unexpected connection error.";
+
+      setMessages(prev => [
+        ...prev,
+        {
+          role: "assistant",
+          text: `Live Copilot unavailable: ${detail}. No synthetic answer has been substituted.`
+        }
+      ]);
+    } finally {
+      setCopilotLoading(false);
+    }
   }
 
   return (
@@ -409,22 +447,124 @@ function App() {
         <div className="copilot-overlay" onClick={() => setCopilotOpen(false)}>
           <section className="copilot-drawer" onClick={e => e.stopPropagation()}>
             <header className="drawer-header">
-              <div className="drawer-title"><div className="copilot-orb small"><Sparkles size={17} /></div><div><strong>NOVARITHM Copilot</strong><span>Prototype · Not connected to an LLM</span></div></div>
-              <button className="icon-button" onClick={() => setCopilotOpen(false)}><X size={19} /></button>
+              <div className="drawer-title">
+                <div className="copilot-orb small"><Sparkles size={17} /></div>
+                <div>
+                  <strong>NOVARITHM Copilot</strong>
+                  <span>
+                    {import.meta.env.VITE_API_BASE_URL
+                      ? "API configured · connection checked on request"
+                      : "Backend endpoint not configured"}
+                  </span>
+                </div>
+              </div>
+              <button className="icon-button" onClick={() => setCopilotOpen(false)}>
+                <X size={19} />
+              </button>
             </header>
-            <div className="drawer-context"><span>ACTIVE PRODUCT</span><strong>{selectedProduct.name}</strong><small>{selectedProduct.id} · {selectedProduct.decision} · Demo data</small></div>
-            <div className="chat-messages">
+
+            <div className="drawer-context">
+              <span>ACTIVE PRODUCT</span>
+              <strong>{selectedProduct.name}</strong>
+              <small>{selectedProduct.id} · {selectedProduct.decision} · Demonstration record</small>
+            </div>
+
+            <div className="chat-messages" aria-live="polite">
               {messages.map((message, index) => (
                 <div key={index} className={`chat-message ${message.role}`}>
-                  {message.role === "assistant" && <div className="chat-avatar"><Sparkles size={14} /></div>}
-                  <div className="chat-bubble">{message.text}</div>
+                  {message.role === "assistant" && (
+                    <div className="chat-avatar"><Sparkles size={14} /></div>
+                  )}
+
+                  <div className="chat-message-content">
+                    <div className="chat-bubble">{message.text}</div>
+
+                    {message.evidence && message.evidence.length > 0 && (
+                      <div className="chat-evidence">
+                        <div className="chat-section-label">RETURNED EVIDENCE</div>
+                        {message.evidence.map((item, evidenceIndex) => (
+                          <article className="chat-evidence-card"
+                            key={`${item.source_id}-${evidenceIndex}`}>
+                            <div className="chat-evidence-meta">
+                              <span>{item.source_id}</span>
+                              <span className={`evidence-status ${item.verification_status ?? "unknown"}`}>
+                                {(item.verification_status ?? "status unavailable").replace("_", " ")}
+                              </span>
+                            </div>
+                            {item.url ? (
+                              <a href={item.url} target="_blank" rel="noopener noreferrer">
+                                {item.title}
+                              </a>
+                            ) : (
+                              <strong>{item.title}</strong>
+                            )}
+                            {item.published_at && (
+                              <small>Published: {item.published_at}</small>
+                            )}
+                            {item.excerpt && <p>{item.excerpt}</p>}
+                          </article>
+                        ))}
+                      </div>
+                    )}
+
+                    {message.uncertainty && (
+                      <div className="chat-uncertainty">
+                        <strong>
+                          Uncertainty: {message.uncertainty.level.toUpperCase()}
+                        </strong>
+                        {message.uncertainty.reasons.map((reason, i) => (
+                          <span key={i}>• {reason}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {message.missingInformation && message.missingInformation.length > 0 && (
+                      <div className="chat-missing">
+                        <strong>Missing information</strong>
+                        {message.missingInformation.map((item, i) => (
+                          <span key={i}>• {item}</span>
+                        ))}
+                      </div>
+                    )}
+
+                    {message.traceId && (
+                      <small className="chat-trace">Trace: {message.traceId}</small>
+                    )}
+                  </div>
                 </div>
               ))}
+
+              {copilotLoading && (
+                <div className="chat-message assistant">
+                  <div className="chat-avatar"><Sparkles size={14} /></div>
+                  <div className="chat-bubble copilot-loading">
+                    <span />
+                    <span />
+                    <span />
+                    Retrieving response...
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="drawer-disclaimer">Prototype responses are scripted. No live model, market research or external sources are connected.</div>
-            <form className="chat-composer" onSubmit={e => { e.preventDefault(); sendQuestion(); }}>
-              <input value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask about this recommendation..." />
-              <button type="submit" disabled={!question.trim()}><ArrowUpRight size={18} /></button>
+
+            <div className="drawer-disclaimer">
+              Responses and evidence must come from the configured backend.
+              No demonstration predictions are used as live answers.
+            </div>
+
+            <form className="chat-composer" onSubmit={e => {
+              e.preventDefault();
+              void sendQuestion();
+            }}>
+              <input
+                value={question}
+                onChange={e => setQuestion(e.target.value)}
+                placeholder="Ask about this recommendation..."
+                disabled={copilotLoading}
+              />
+              <button type="submit" disabled={!question.trim() || copilotLoading}>
+                <ArrowUpRight size={18} />
+              </button>
             </form>
           </section>
         </div>

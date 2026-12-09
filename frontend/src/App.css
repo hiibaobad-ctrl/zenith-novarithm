@@ -1535,3 +1535,143 @@ tbody tr:hover, tbody tr.selected-row {
   color: #58d6b1;
   background: #58d6b1;
 }
+
+/* Evidence-aware Copilot */
+.chat-message-content {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-evidence {
+  display: grid;
+  gap: 9px;
+  width: 100%;
+}
+
+.chat-section-label {
+  color: #ff9485;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.chat-evidence-card {
+  padding: 11px;
+  border: 1px solid #373b39;
+  border-radius: 8px;
+  background: #171d1b;
+  display: grid;
+  gap: 7px;
+}
+
+.chat-evidence-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #999e9a;
+  font-size: 9px;
+}
+
+.chat-evidence-card > a,
+.chat-evidence-card > strong {
+  color: #f1eee8;
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.chat-evidence-card > a:hover {
+  color: #ff9485;
+  text-decoration: underline;
+}
+
+.chat-evidence-card > small {
+  color: #969b97;
+  font-size: 9px;
+}
+
+.chat-evidence-card > p {
+  margin: 0;
+  color: #b7bcb7;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.evidence-status {
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: #383a3a;
+  color: #d0d0d0;
+  font-size: 8px;
+  text-transform: uppercase;
+}
+
+.evidence-status.verified {
+  background: #1d4538;
+  color: #78d8ad;
+}
+
+.evidence-status.conflicting {
+  background: #513d25;
+  color: #f0c27e;
+}
+
+.evidence-status.unverified,
+.evidence-status.unknown {
+  background: #41372a;
+  color: #eab66f;
+}
+
+.chat-uncertainty,
+.chat-missing {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #57452e;
+  border-radius: 7px;
+  background: #eab66f0c;
+  color: #d9c29e;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.chat-missing {
+  border-color: #51413b;
+  background: #ff654f0a;
+  color: #e7aa9d;
+}
+
+.chat-trace {
+  color: #929991;
+  font-size: 9px;
+}
+
+.copilot-loading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.copilot-loading span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff9485;
+  animation: copilot-pulse 1s infinite ease-in-out;
+}
+
+.copilot-loading span:nth-child(2) {
+  animation-delay: .15s;
+}
+
+.copilot-loading span:nth-child(3) {
+  animation-delay: .3s;
+}
+
+@keyframes copilot-pulse {
+  0%, 80%, 100% { opacity: .3; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-3px); }
+}
