@@ -11,6 +11,7 @@ WORKDIR /app
 COPY --from=build /app/frontend/dist ./dist
 COPY backend/novarithm ./novarithm
 COPY cloud/server.py ./server.py
+RUN chmod -R a+rX /app && chmod a+x /app
 USER 10001:10001
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000
 EXPOSE 10000
