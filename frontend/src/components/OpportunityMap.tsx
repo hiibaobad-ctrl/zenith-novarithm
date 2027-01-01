@@ -1,321 +1,114 @@
-import { useMemo, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
-import { Crosshair, Filter, Info, Sparkles } from "lucide-react";
-import "./OpportunityMap.css";
+import { useEffect, useId, useRef, useState } from "react";
+import { Box, Minus, Plus, RotateCcw, RotateCw, Rows3 } from "lucide-react";
+import type { Product } from "../services/novarithm";
 
-type Category = "Apparel" | "Accessories" | "Footwear" | "Bags";
+type Props = { products: Product[]; selectedId: string; onSelect: (id: string) => void };
+const palette = ["#ff785f", "#e4bc83", "#a4c7bb", "#e5d4bc", "#91a3b8"];
 
-type Opportunity = {
-  id: string;
-  name: string;
-  category: Category;
-  evidence: number;
-  opportunity: number;
-  uncertainty: number;
-  tier: string;
-};
+export default function OpportunityMap({ products, selectedId, onSelect }: Props) {
+  const [angle, setAngle] = useState(-0.34);
+  const [zoom, setZoom] = useState(1);
+  const [flat, setFlat] = useState(false);
+  const [hover, setHover] = useState("");
+  const id = useId();
+  const categories = [...new Set(products.map(product => product.category))];
+  const scored = products.filter(product => product.prediction);
+  const current = products.find(product => product.id === (hover || selectedId));
+  const animation = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(animation.current), []);
 
-const data: Opportunity[] = [
-  { id: "NV-101", name: "Minimalist Shoulder Bag", category: "Bags", evidence: 88, opportunity: 92, uncertainty: 22, tier: "S" },
-  { id: "NV-102", name: "Relaxed Knit Sweater", category: "Apparel", evidence: 74, opportunity: 84, uncertainty: 31, tier: "A" },
-  { id: "NV-103", name: "Classic Running Sneakers", category: "Footwear", evidence: 48, opportunity: 79, uncertainty: 72, tier: "A" },
-  { id: "NV-104", name: "Linen Wide-leg Trousers", category: "Apparel", evidence: 82, opportunity: 68, uncertainty: 25, tier: "B" },
-  { id: "NV-105", name: "Statement Hair Clips", category: "Accessories", evidence: 23, opportunity: 87, uncertainty: 89, tier: "A" },
-  { id: "NV-106", name: "Structured Mini Tote", category: "Bags", evidence: 65, opportunity: 74, uncertainty: 48, tier: "A" },
-  { id: "NV-107", name: "Everyday Basic T-shirt", category: "Apparel", evidence: 92, opportunity: 43, uncertainty: 16, tier: "C" },
-  { id: "NV-108", name: "Platform Sandals", category: "Footwear", evidence: 36, opportunity: 57, uncertainty: 76, tier: "B" },
-  { id: "NV-109", name: "Layered Necklace Set", category: "Accessories", evidence: 19, opportunity: 63, uncertainty: 91, tier: "B" },
-  { id: "NV-110", name: "Oversized Denim Jacket", category: "Apparel", evidence: 79, opportunity: 76, uncertainty: 29, tier: "A" },
-  { id: "NV-111", name: "Canvas Weekend Bag", category: "Bags", evidence: 56, opportunity: 38, uncertainty: 61, tier: "C" },
-  { id: "NV-112", name: "Retro Court Shoes", category: "Footwear", evidence: 31, opportunity: 91, uncertainty: 86, tier: "S" },
-  { id: "NV-113", name: "Pearl Hairband", category: "Accessories", evidence: 68, opportunity: 51, uncertainty: 43, tier: "B" },
-  { id: "NV-114", name: "Tailored Blazer", category: "Apparel", evidence: 96, opportunity: 28, uncertainty: 12, tier: "D" },
-];
+  function rotate(delta: number) {
+    cancelAnimationFrame(animation.current);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setAngle(value => value + delta);
+      return;
+    }
+    const from = angle;
+    const started = performance.now();
+    function frame(now: number) {
+      const progress = Math.min(1, (now - started) / 280);
+      setAngle(from + delta * (1 - (1 - progress) ** 3));
+      if (progress < 1) animation.current = requestAnimationFrame(frame);
+    }
+    animation.current = requestAnimationFrame(frame);
+  }
 
-const colors: Record<Category, string> = {
-  Apparel: "#ff654f",
-  Accessories: "#eab66f",
-  Footwear: "#a99af7",
-  Bags: "#ee91b0",
-};
+  function project(x: number, y: number, z: number) {
+    if (flat) return [365 + x * zoom, 267 - y * zoom];
+    const lx = Math.cos(angle) * x - Math.sin(angle) * z;
+    const lz = Math.sin(angle) * x + Math.cos(angle) * z;
+    const scale = 650 / (650 - lz) * zoom;
+    return [365 + lx * scale, 240 - y * scale + lz * .28 * scale];
+  }
 
-const categories = ["All", "Apparel", "Accessories", "Footwear", "Bags"] as const;
-
-const x = (value: number) => 65 + value * 6.35;
-const y = (value: number) => 20 + (100 - value) * 2.85;
-
-export default function OpportunityMap() {
-  const [category, setCategory] = useState<string>("All");
-  const [selectedId, setSelectedId] = useState("NV-101");
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
-
-  const filtered = useMemo(
-    () => data.filter(item => category === "All" || item.category === category),
-    [category]
-  );
-
-  const selected = filtered.find(item => item.id === selectedId) ?? filtered[0];
+  const nodes = scored.map(product => {
+    const category = categories.indexOf(product.category);
+    const x = categories.length === 1 ? 0 : (category / (categories.length - 1) - .5) * 430;
+    const siblings = scored.filter(item => item.category === product.category);
+    const z = (siblings.indexOf(product) - (siblings.length - 1) / 2) * 100 / Math.max(1, siblings.length - 1);
+    return { product, x: flat ? x + z * .3 : x, z, y: (product.prediction?.score ?? 0) * 175,
+      color: palette[category % palette.length], size: 7 };
+  });
 
   return (
-    <section className="opportunity-panel">
-      <div className="opportunity-header">
-        <div>
-          <div className="opportunity-kicker">
-            <span className="opportunity-kicker-dot" />
-            OPPORTUNITY DISCOVERY ENGINE
-          </div>
-          <h2>Opportunity Intelligence Map</h2>
-          <p>Explore the relationship between evidence completeness and estimated opportunity.</p>
+    <section className="universe" id="universe" aria-label="Opportunity universe">
+      <header className="universe-head">
+        <div><span className="design-kicker">PRODUCT LANDSCAPE</span><h2>Opportunity universe</h2></div>
+        <div className="plot-controls" aria-label="View controls">
+          <button aria-label="Rotate left" disabled={flat} onClick={() => rotate(-Math.PI / 8)}><RotateCcw size={15} /></button>
+          <button aria-label="Rotate right" disabled={flat} onClick={() => rotate(Math.PI / 8)}><RotateCw size={15} /></button>
+          <button aria-label="Zoom out" disabled={zoom <= .7} onClick={() => setZoom(value => Math.max(.7, value - .15))}><Minus size={15} /></button>
+          <button aria-label="Zoom in" disabled={zoom >= 1.45} onClick={() => setZoom(value => Math.min(1.45, value + .15))}><Plus size={15} /></button>
+          <button aria-pressed={flat} onClick={() => { setFlat(value => !value); setZoom(1); }}>{flat ? <Box size={15} /> : <Rows3 size={15} />}{flat ? "3D" : "2D"}</button>
         </div>
-        <div className="opportunity-demo-label">
-          <span /> SYNTHETIC DEMO
-        </div>
+      </header>
+      <div className="universe-canvas">
+        {nodes.length ? <svg viewBox="0 0 730 315" aria-label="Plot of product scores by category">
+          <defs>
+            <linearGradient id={`${id}-grid`} x2="0" y2="1"><stop stopColor="#43413d"/><stop offset="1" stopColor="#716052"/></linearGradient>
+            <radialGradient id={`${id}-halo`}><stop stopColor="#ff785f" stopOpacity=".28"/><stop offset="1" stopColor="#ff785f" stopOpacity="0"/></radialGradient>
+          </defs>
+          {[0, .25, .5, .75, 1].map(value => {
+            const [x1, y1] = project(-255, value * 175, -85);
+            const [x2, y2] = project(255, value * 175, -85);
+            return <g key={value}><line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#52504d" opacity=".52" strokeDasharray="3 5" /><text x={x1 - 9} y={y1 + 4} textAnchor="end" fill="#b1a69a" fontSize="10">{value.toFixed(2)}</text></g>;
+          })}
+          {!flat && [-90,-45,0,45,90].map(z => {
+            const [x1,y1] = project(-255,0,z);
+            const [x2,y2] = project(255,0,z);
+            return <line key={z} x1={x1} y1={y1} x2={x2} y2={y2} stroke={`url(#${id}-grid)`} />;
+          })}
+          {[-255,-170,-85,0,85,170,255].map(x => {
+            const [x1,y1] = project(x,0,-90);
+            const [x2,y2] = project(x,0,90);
+            return <line key={x} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#55504b" opacity=".62" />;
+          })}
+          {nodes.map(({ product, x, y, z, color, size }) => {
+            const [px, py] = project(x,y,z);
+            const [, floor] = project(x,0,z);
+            const active = selectedId === product.id;
+            return <g className="plot-point" key={product.id} role="button" tabIndex={0}
+              aria-label={`${product.id}, ${product.category}, score ${product.prediction?.score.toFixed(4)}`}
+              aria-pressed={active} onClick={() => onSelect(product.id)}
+              onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onSelect(product.id); } }}
+              onPointerEnter={() => setHover(product.id)} onPointerLeave={() => setHover("")}
+              onFocus={() => setHover(product.id)} onBlur={() => setHover("")}>
+              <line x1={px} x2={px} y1={py} y2={floor} stroke={color} opacity={active ? ".8" : ".35"} strokeDasharray="4 4" />
+              {active && <circle cx={px} cy={py} r="35" fill={`url(#${id}-halo)`} />}
+              <circle className="node-hit" cx={px} cy={py} r="17" fill="transparent" />
+              <circle cx={px} cy={py} r={size + (active ? 2 : 0)} fill={color} stroke={active ? "#fff1dc" : "#201b17"} strokeWidth="2" />
+              {(active || hover === product.id) && <text x={px + 15} y={py - 10} fill="#f5e9df" fontSize="11">{product.id}</text>}
+            </g>;
+          })}
+        </svg> : <p className="plot-empty">Scores appear when the catalog provides predictions.</p>}
+        {current && <div className="plot-readout"><span>{current.category}</span><strong>{current.id} · {current.prediction?.score.toFixed(4) ?? "Score unavailable"}</strong></div>}
       </div>
-
-      <div className="opportunity-controls">
-        <div className="opportunity-filters">
-          <Filter size={14} />
-          {categories.map(item => (
-            <button
-              key={item}
-              className={category === item ? "op-filter active" : "op-filter"}
-              onClick={() => setCategory(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
-        <div className="opportunity-count">
-          {filtered.length} products
-        </div>
+      <div className="plot-legend">
+        {categories.map((category, index) => <span key={category}><i style={{ color: palette[index % palette.length] }}>●</i>{category}</span>)}
+        <span>Height = score · color and horizontal grouping = category · depth = layout spacing · node size = constant</span>
       </div>
-
-      <div className="opportunity-layout">
-        <div className="opportunity-chart">
-          <div className="opportunity-chart-caption">
-            <span>OPPORTUNITY LANDSCAPE</span>
-            <span>14 SYNTHETIC RECORDS</span>
-          </div>
-
-          <svg
-            className="opportunity-svg"
-            viewBox="0 0 760 365"
-            role="img"
-            aria-label="Interactive product opportunity scatter plot. Horizontal axis shows evidence completeness and vertical axis shows estimated opportunity."
-          >
-            <defs>
-              <linearGradient id="highZone" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#ff654f" stopOpacity=".10" />
-                <stop offset="100%" stopColor="#ff654f" stopOpacity=".015" />
-              </linearGradient>
-              <radialGradient id="bubbleGlow">
-                <stop offset="0%" stopColor="#ff654f" stopOpacity=".2" />
-                <stop offset="100%" stopColor="#ff654f" stopOpacity="0" />
-              </radialGradient>
-            </defs>
-
-            <rect x="65" y="20" width="317.5" height="142.5" fill="#ff654f" opacity=".035" />
-            <rect x="382.5" y="20" width="317.5" height="142.5" fill="url(#highZone)" />
-            <rect x="65" y="162.5" width="317.5" height="142.5" fill="#eab66f" opacity=".025" />
-
-            {[0, 25, 50, 75, 100].map(value => (
-              <g key={value}>
-                <line
-                  x1="65" y1={y(value)} x2="700" y2={y(value)}
-                  stroke="#34343a" strokeDasharray="3 6"
-                />
-                <line
-                  x1={x(value)} y1="20" x2={x(value)} y2="305"
-                  stroke="#34343a" strokeDasharray="3 6"
-                />
-                <text x="52" y={y(value) + 4} fill="#85858e" fontSize="10" textAnchor="end">
-                  {value}
-                </text>
-                <text x={x(value)} y="324" fill="#85858e" fontSize="10" textAnchor="middle">
-                  {value}
-                </text>
-              </g>
-            ))}
-
-            <line x1="382.5" y1="20" x2="382.5" y2="305" stroke="#64616a" strokeDasharray="5 5" opacity=".7"/>
-            <line x1="65" y1="162.5" x2="700" y2="162.5" stroke="#64616a" strokeDasharray="5 5" opacity=".7"/>
-
-            <text x="78" y="39" fill="#eab66f" fontSize="9" opacity=".85" letterSpacing="1">HIGH OPPORTUNITY / LOW EVIDENCE</text>
-            <text x="395" y="39" fill="#ff8878" fontSize="9" opacity=".9" letterSpacing="1">STRONGER SUPPORT</text>
-            <text x="78" y="290" fill="#85858e" fontSize="9" letterSpacing="1">MORE UNCERTAIN</text>
-
-            <text x="382" y="355" fill="#a1a1aa" fontSize="11" textAnchor="middle">
-              EVIDENCE COMPLETENESS →
-            </text>
-            <text
-              x="14" y="163"
-              fill="#a1a1aa"
-              fontSize="11"
-              textAnchor="middle"
-              transform="rotate(-90 14 163)"
-            >
-              ESTIMATED OPPORTUNITY →
-            </text>
-
-            <AnimatePresence mode="popLayout">
-              {filtered.map((item, index) => {
-                const isSelected = selectedId === item.id;
-                const isHovered = hoveredId === item.id;
-                const radius = 7 + item.uncertainty * 0.17;
-
-                return (
-                  <motion.g
-                    key={item.id}
-                    initial={{ opacity: 0, scale: 0 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0 }}
-                    transition={{ duration: .32, delay: index * .025 }}
-                    style={{ transformBox: "fill-box", transformOrigin: "center" }}
-                  >
-                    {(isSelected || isHovered) && (
-                      <motion.circle
-                        cx={x(item.evidence)}
-                        cy={y(item.opportunity)}
-                        r={radius + 12}
-                        fill="url(#bubbleGlow)"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                      />
-                    )}
-
-                    <motion.circle
-                      cx={x(item.evidence)}
-                      cy={y(item.opportunity)}
-                      r={radius}
-                      fill={colors[item.category]}
-                      fillOpacity={isSelected || isHovered ? .95 : .65}
-                      stroke={colors[item.category]}
-                      strokeWidth={isSelected ? 2.5 : 1}
-                      strokeOpacity={isSelected ? 1 : .65}
-                      animate={{
-                        r: isSelected || isHovered ? radius + 3 : radius,
-                        fillOpacity: isSelected || isHovered ? .95 : .65,
-                      }}
-                      transition={{ duration: .2 }}
-                      onMouseEnter={() => setHoveredId(item.id)}
-                      onMouseLeave={() => setHoveredId(null)}
-                      onClick={() => setSelectedId(item.id)}
-                      style={{ cursor: "pointer" }}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`${item.name}, opportunity ${item.opportunity}, evidence ${item.evidence}`}
-                      onKeyDown={event => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          setSelectedId(item.id);
-                        }
-                      }}
-                    />
-                    {isSelected && (
-                      <motion.circle
-                        cx={x(item.evidence)}
-                        cy={y(item.opportunity)}
-                        r={radius + 7}
-                        fill="none"
-                        stroke={colors[item.category]}
-                        strokeWidth="1"
-                        strokeDasharray="3 4"
-                        initial={{ opacity: 0, scale: .7 }}
-                        animate={{ opacity: .8, scale: 1 }}
-                      />
-                    )}
-                  </motion.g>
-                );
-              })}
-            </AnimatePresence>
-          </svg>
-
-          <div className="opportunity-legend">
-            {Object.entries(colors).map(([name, color]) => (
-              <div key={name}>
-                <span style={{ background: color }} />
-                {name}
-              </div>
-            ))}
-            <div className="uncertainty-legend">
-              <span className="uncertainty-small" />
-              <span className="uncertainty-large" />
-              Bubble size = uncertainty
-            </div>
-          </div>
-        </div>
-
-        <aside className="opportunity-inspector">
-          <div className="inspector-heading">
-            <span>PRODUCT INSPECTOR</span>
-            <Crosshair size={15} />
-          </div>
-
-          <AnimatePresence mode="wait">
-            {selected && (
-              <motion.div
-                key={selected.id}
-                className="inspector-content"
-                initial={{ opacity: 0, y: 9 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -7 }}
-                transition={{ duration: .2 }}
-              >
-                <div
-                  className="inspector-product-icon"
-                  style={{ color: colors[selected.category], background: `${colors[selected.category]}18` }}
-                >
-                  <Sparkles size={23} />
-                </div>
-                <div className="inspector-id">{selected.id}</div>
-                <h3>{selected.name}</h3>
-                <span className="inspector-category">{selected.category}</span>
-
-                <div className="inspector-metrics">
-                  <div>
-                    <span>Opportunity</span>
-                    <strong>{selected.opportunity}<small>/100</small></strong>
-                    <div className="inspector-progress">
-                      <i style={{ width: `${selected.opportunity}%`, background: "#ff654f" }} />
-                    </div>
-                  </div>
-                  <div>
-                    <span>Evidence</span>
-                    <strong>{selected.evidence}<small>/100</small></strong>
-                    <div className="inspector-progress">
-                      <i style={{ width: `${selected.evidence}%`, background: "#58d6b1" }} />
-                    </div>
-                  </div>
-                  <div>
-                    <span>Uncertainty</span>
-                    <strong>{selected.uncertainty}<small>/100</small></strong>
-                    <div className="inspector-progress">
-                      <i style={{ width: `${selected.uncertainty}%`, background: "#eab66f" }} />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="inspector-tier">
-                  <span>Illustrative tier</span>
-                  <strong>{selected.tier}</strong>
-                </div>
-
-                <div className="inspector-insight">
-                  <Info size={14} />
-                  {selected.evidence < 40
-                    ? "Sparse evidence: the opportunity signal requires additional validation."
-                    : selected.uncertainty > 65
-                    ? "Elevated uncertainty: additional information could change this assessment."
-                    : "Relatively stronger evidence coverage in this demonstration."}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </aside>
-      </div>
-
-      <div className="opportunity-footer">
-        <span>Illustrative coordinates · Not model predictions</span>
-        <span>Bubble area represents uncertainty level</span>
+      <div className="plot-list" aria-label="Product list fallback">
+        {products.map(product => <button key={product.id} className="op-filter" aria-pressed={product.id === selectedId} onClick={() => onSelect(product.id)}>{product.id}</button>)}
       </div>
     </section>
   );

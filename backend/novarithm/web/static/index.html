@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOVARITHM · Selection workspace</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body>
+<header class="mast"><a class="brand" href="/"><span class="mark" aria-hidden="true">N</span>NOVARITHM</a><span class="divider"></span><span class="workspace">Selection workspace</span><span id="mode" class="pill"></span></header>
+<main>
+<section class="intro"><div><h1>Product selection</h1><p>Compare commercial predictions, assess listing eligibility, and review the evidence behind each recommendation.</p></div>
+<div class="metrics"><div><small>Public catalog</small><strong id="catalog">—</strong></div><div><small>Scored listings</small><strong id="scored">—</strong></div><div><small>Verified interactions</small><strong id="verified">—</strong></div></div></section>
+<p id="notice" class="notice" role="status"></p>
+<div class="layout">
+<section class="panel discovery" aria-labelledby="discovery-heading"><div class="panel-head"><h2 id="discovery-heading">Discover products</h2><span id="total" class="muted"></span></div>
+<form id="search" class="filters"><label>Search<input name="q" type="search" placeholder="Item ID, category, or attributes"></label><label>Category<select name="category"><option value="">All categories</option></select></label><button>Search</button></form>
+<div class="table-scroll"><table><thead><tr><th>Rank</th><th>Product</th><th>Tier</th><th>Score</th></tr></thead><tbody id="products"></tbody></table></div>
+<footer class="pager"><button id="prev" type="button">Previous</button><span id="page"></span><button id="next" type="button">Next</button></footer></section>
+<section class="panel review" aria-labelledby="review-heading"><div class="panel-head"><div><h2 id="review-heading">Listing review</h2><p id="selection" class="muted">Select a product to begin.</p></div><span id="recommendation" class="pill"></span></div>
+<div id="detail" hidden>
+<div id="summary" class="summary"></div>
+<div class="tabs" role="group" aria-label="Review tools"><button data-tab="copilot" aria-pressed="true">Copilot</button><button data-tab="evidence" aria-pressed="false">Evidence graph</button><button data-tab="overrides" aria-pressed="false">Overrides</button></div>
+<div id="copilot" class="tab"><div id="messages" class="messages" role="log"></div>
+<form id="chat" class="input-row"><label class="sr-only" for="question">Ask Copilot</label><input id="question" name="text" placeholder="Why did you recommend this?" required maxlength="1200"><button class="primary">Ask</button></form>
+<div class="quick"><button data-action="market">Retrieve market evidence</button><button data-action="reassess">Reassess listing</button></div>
+<form id="cap" class="input-row"><label>Optional US CPI limit (%) <input name="limit" type="number" step="any" placeholder="No limit"></label><button>Apply</button></form>
+<details open><summary>Challenge a recommendation</summary><form id="challenge" class="input-row"><label>Audit check<select name="code"></select></label><button>Open check</button></form><p id="audit" class="muted"></p>
+<form id="submit" hidden><div class="input-row"><label>Finding<select name="result"><option value="fail">Fails check</option><option value="pass">Passes check</option></select></label><label>Reference ID<input name="reference" required maxlength="100" placeholder="QA ticket or artifact ID"></label></div><label>Buyer assertion<textarea name="excerpt" required maxlength="1500" placeholder="Describe the finding in the referenced evidence"></textarea></label><button class="primary">Submit and reassess</button></form></details>
+</div>
+<div id="evidence" class="tab" hidden><div id="graph" class="graph" aria-label="Evidence graph"></div><div id="inspector" class="inspector" aria-live="polite"></div></div>
+<div id="overrides" class="tab" hidden><div id="history"></div><form id="override"><div class="input-row"><label>Buyer decision<select name="decision"><option value="allow">Allow</option><option value="reject">Reject</option></select></label><label>Official reason<select name="code"></select></label></div><label>Rationale<textarea name="text" maxlength="1500" required></textarea></label><button class="primary">Record override</button></form></div>
+</div></section>
+</div>
+<footer class="bottom"><span>Team ZENITH · SHEIN AI Innovation Challenge O1</span><span id="evaluation"></span></footer>
+</main></body></html>

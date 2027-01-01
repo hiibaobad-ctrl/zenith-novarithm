@@ -1,30 +1,24 @@
 
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
-  Activity, ArrowDownRight, ArrowUpRight, Bell,
-  CheckCircle2, ChevronDown, CircleHelp, Database,
-  Filter, LayoutDashboard, Menu, Package,
-  Search, Settings, ShieldCheck, Sparkles, TrendingUp,
+  Activity, ArrowDownRight,
+  ArrowUpRight, Database,
+  LayoutDashboard, Menu, Package,
+  Search, ShieldCheck, Sparkles, TrendingUp,
   X, Zap
 } from "lucide-react";
-import {
-  Area, AreaChart, CartesianGrid, ResponsiveContainer,
-  Tooltip, XAxis, YAxis, PieChart, Pie, Cell
-} from "recharts";
 import "./App.css";
-import OpportunityMap from "./components/OpportunityMap";
-import { askCopilot, type CopilotEvidence, type CopilotResponse } from "./services/copilot";
+import "./components/CopilotTools.css";
+import EvidenceReview from "./components/EvidenceReview";
+import EvidenceGraph, { MarketResearch } from "./components/EvidenceGraph";
+import OperatorOverride, { type OverrideOrigins } from "./components/OperatorOverride";
+import Opening, { ZenithMark } from "./components/Opening";
+import Granularity from "./components/Granularity";
+import "./Design.css";
 
-type Product = {
-  id: string;
-  name: string;
-  category: string;
-  score: number;
-  tier: string;
-  decision: "ALLOW" | "REJECT";
-  confidence: string;
-  factors: string[];
-};
+const OpportunityMap = lazy(() => import("./components/OpportunityMap"));
+import { type CopilotEvidence, type CopilotResponse } from "./services/copilot";
+import { getProducts, openSession, productTurn, type TurnInput } from "./services/novarithm";
 
 type ChatMessage = {
   role: "assistant" | "user";
@@ -33,148 +27,190 @@ type ChatMessage = {
   uncertainty?: CopilotResponse["uncertainty"];
   missingInformation?: string[];
   traceId?: string;
+  details?: string;
 };
 
-const products: Product[] = [
-  {
-    id: "NV-2048", name: "Minimalist Shoulder Bag",
-    category: "Accessories", score: 0.94, tier: "S",
-    decision: "ALLOW", confidence: "High",
-    factors: ["Strong category demand", "Complete attributes", "Positive merchant history"]
-  },
-  {
-    id: "NV-1932", name: "Relaxed Fit Knit Sweater",
-    category: "Women's Clothing", score: 0.89, tier: "A",
-    decision: "ALLOW", confidence: "High",
-    factors: ["Seasonal alignment", "Good attribute coverage", "Category support"]
-  },
-  {
-    id: "NV-2176", name: "Classic Running Sneakers",
-    category: "Shoes", score: 0.82, tier: "A",
-    decision: "ALLOW", confidence: "Medium",
-    factors: ["Category demand", "Competitive price", "Limited shop history"]
-  },
-  {
-    id: "NV-1884", name: "Linen Summer Trousers",
-    category: "Women's Clothing", score: 0.71, tier: "B",
-    decision: "ALLOW", confidence: "Medium",
-    factors: ["Good product completeness", "Moderate historical support"]
-  },
-  {
-    id: "NV-2251", name: "Decorative Hair Clip Set",
-    category: "Accessories", score: 0.38, tier: "C",
-    decision: "REJECT", confidence: "Medium",
-    factors: ["Weak demand signals", "Limited supporting history"]
-  },
-  {
-    id: "NV-2019", name: "Basic Canvas Tote",
-    category: "Bags", score: 0.26, tier: "D",
-    decision: "REJECT", confidence: "Low",
-    factors: ["Low predicted potential", "Sparse evidence"]
-  }
-];
-
-const trendData = [
-  { month: "Jan", score: 38 },
-  { month: "Feb", score: 45 },
-  { month: "Mar", score: 41 },
-  { month: "Apr", score: 54 },
-  { month: "May", score: 49 },
-  { month: "Jun", score: 63 },
-  { month: "Jul", score: 58 },
-  { month: "Aug", score: 71 },
-  { month: "Sep", score: 67 },
-  { month: "Oct", score: 79 },
-  { month: "Nov", score: 74 },
-  { month: "Dec", score: 88 }
-];
-
-const decisionData = [
-  { name: "Allow", value: 68, color: "#58d6b1" },
-  { name: "Reject", value: 32, color: "#e18a78" }
-];
-
 function App() {
-  const [selectedId, setSelectedId] = useState("NV-2048");
+  const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("ALL");
+  const [category, setCategory] = useState("");
+  const [comparisonId, setComparisonId] = useState("");
+  const [sort, setSort] = useState<"rank" | "category">("rank");
+  const [tour, setTour] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [page, setPage] = useState(1);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof getProducts>>>();
+  const [catalogError, setCatalogError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [question, setQuestion] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "assistant",
-      text: "Welcome to NOVARITHM. Select a product and ask about its prediction, supporting evidence, uncertainty or decision rationale."
-    }
-  ]);
+  const [histories, setHistories] = useState<Record<string, ChatMessage[]>>({});
   const [copilotLoading, setCopilotLoading] = useState(false);
+  const [tool, setTool] = useState<"chat" | "override" | "graph" | "market">("chat");
+  const [toolError, setToolError] = useState("");
+  const [assessments, setAssessments] = useState<Record<string, Awaited<ReturnType<typeof productTurn>>>>({});
+  const [origins, setOrigins] = useState<Record<string, OverrideOrigins>>({});
+  const inFlight = useRef(false);
+  const drawer = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLElement | null>(null);
 
-  const selectedProduct = products.find(p => p.id === selectedId) ?? products[0];
+  useEffect(() => {
+    if (!copilotOpen) return;
+    drawer.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => {
+      requestAnimationFrame(() => {
+        const previous = trigger.current;
+        if (previous && previous.getClientRects().length && getComputedStyle(previous).visibility === "visible") {
+          previous.focus();
+        } else {
+          document.querySelector<HTMLElement>(".mobile-menu-button")?.focus();
+        }
+      });
+    };
+  }, [copilotOpen]);
 
-  const filteredProducts = useMemo(() => {
-    return products.filter(product => {
-      const matchesSearch =
-        product.name.toLowerCase().includes(search.toLowerCase()) ||
-        product.id.toLowerCase().includes(search.toLowerCase()) ||
-        product.category.toLowerCase().includes(search.toLowerCase());
+  function showCopilot(view: typeof tool = "chat") {
+    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTool(view);
+    setToolError("");
+    setCopilotOpen(true);
+    setMobileMenu(false);
+  }
 
-      const matchesFilter = filter === "ALL" || product.decision === filter;
-      return matchesSearch && matchesFilter;
-    });
-  }, [search, filter]);
+  function retryCatalog() {
+    setCatalogError("");
+    setLoading(true);
+    setCatalogAttempt(attempt => attempt + 1);
+  }
 
-  async function sendQuestion() {
-    const trimmed = question.trim();
-    if (!trimmed || copilotLoading) return;
+  const sessions = useRef(new Map<string, string>());
 
-    setQuestion("");
-    setMessages(prev => [...prev, { role: "user", text: trimmed }]);
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(() => {
+      getProducts(search, page, undefined, category).then(result => {
+        if (!current) return;
+        setCatalog(result);
+        setSelectedId(id => result.products.some(product => product.id === id)
+          ? id : result.products[0]?.id ?? "");
+      }).catch(error => {
+        if (!current) return;
+        setCatalog(undefined);
+        setCatalogError(error instanceof Error ? error.message : "Catalog request failed.");
+      }).finally(() => {
+        if (current) setLoading(false);
+      });
+    }, search ? 250 : 0);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [search, page, category, catalogAttempt]);
+
+  function updateSearch(value: string) {
+    if (value === search) return;
+    setLoading(true);
+    setCatalogError("");
+    setSearch(value);
+    setPage(1);
+  }
+
+  function goToPage(value: number) {
+    setLoading(true);
+    setCatalogError("");
+    setPage(value);
+  }
+
+  const products = loading ? [] : catalog?.products ?? [];
+  const selectedProduct = products.find(product => product.id === selectedId);
+  const context = JSON.stringify([selectedProduct?.id, selectedProduct?.prediction, catalog?.mode]);
+  const messages = histories[context] ?? [];
+
+  async function runTurn(input?: TurnInput): Promise<boolean> {
+    if (inFlight.current || !selectedProduct) return false;
+    inFlight.current = true;
     setCopilotLoading(true);
+    setToolError("");
+
+    function append(message: ChatMessage) {
+      setHistories(previous => ({ ...previous, [context]: [...(previous[context] ?? []), message] }));
+    }
+    if (typeof input === "string") append({ role: "user", text: input });
 
     try {
-      const result = await askCopilot({
-        product_id: selectedProduct.id,
-        question: trimmed
-      });
+      let session = sessions.current.get(context);
+      if (!session) {
+        session = await openSession();
+        const selection = await productTurn(session, selectedProduct);
+        setAssessments(previous => ({ ...previous, [context]: selection }));
+        sessions.current.set(context, session);
+        if (!input) return true;
+      }
 
-      setMessages(prev => [
-        ...prev,
-        {
+      const result = await productTurn(session, selectedProduct, input);
+      setAssessments(previous => ({ ...previous, [context]: result }));
+      if (typeof input === "object" && input.action === "override" && result.overrides.length) {
+        setOrigins(previous => ({
+          ...previous,
+          [context]: { ...previous[context], [result.overrides.length - 1]: result.initial },
+        }));
+      }
+      if (typeof input === "string") {
+        append({
           role: "assistant",
           text: result.answer,
           evidence: result.evidence,
           uncertainty: result.uncertainty,
           missingInformation: result.missing_information,
-          traceId: result.trace_id
-        }
-      ]);
+          traceId: result.trace_id,
+          details: result.details,
+        });
+      }
+      return true;
     } catch (error) {
-      const detail = error instanceof Error
-        ? error.message
-        : "Unexpected connection error.";
-
-      setMessages(prev => [
-        ...prev,
-        {
-          role: "assistant",
-          text: `Live Copilot unavailable: ${detail}. No synthetic answer has been substituted.`
-        }
-      ]);
+      setToolError(error instanceof Error ? error.message : "Unexpected connection error.");
+      return false;
     } finally {
+      inFlight.current = false;
       setCopilotLoading(false);
     }
   }
 
+  function sendQuestion() {
+    const text = question.trim();
+    if (!text || inFlight.current || !selectedProduct) return;
+    setQuestion("");
+    void runTurn(text);
+  }
+
+  const tableProducts = sort === "category"
+    ? [...products].sort((a, b) => a.category.localeCompare(b.category) ||
+      (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id.localeCompare(b.id))
+    : products;
+  const comparison = products.find(product => product.id === comparisonId && product.id !== selectedProduct?.id);
+  const assessment = assessments[context];
+  const journey = [
+    { title: "Explore the landscape", text: "Score height shows expected ranking gain on a zero-to-one scale. Select a product node.", action: "Go to the universe", target: "universe" },
+    { title: "Trace a prediction", text: "Check the selected listing’s score, rank, tier, and the fields the engine did not supply.", action: "Open product inspector", target: "evidence" },
+    { title: "Challenge the recommendation", text: "Ask why, then try ‘Check the size chart’. Use only clearly marked synthetic rehearsal findings.", action: "Open Copilot", view: "chat" },
+    { title: "Inspect conflicting evidence", text: "In the same review, enter opposing rehearsal findings such as ‘Evidence: fail DEMO-QA-1 Synthetic missing chart’ and ‘Evidence: pass DEMO-QA-2 Synthetic chart present’. Then inspect the graph.", action: "Open evidence graph", view: "graph" },
+    { title: "Record a buyer exception", text: "Choose an operator decision, a reason code, and a rationale. Review the resulting audit entry.", action: "Open decision audit", view: "override" },
+    { title: "Check market context", text: "Select the synthetic footwear listing to request the permitted CPI series. Compare its observation date and retrieval time.", action: "Open macro research", view: "market" },
+  ] as const;
+  const step = journey[tourStep];
+
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
+      <aside id="workspace-navigation" inert={copilotOpen} className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark">N</div>
+          <div className="brand-mark"><ZenithMark/></div>
           <div>
             <div className="brand-name">NOVARITHM</div>
             <div className="brand-subtitle">INTELLIGENCE PLATFORM</div>
           </div>
-          <button className="icon-button mobile-close" onClick={() => setMobileMenu(false)}>
+          <button className="icon-button mobile-close" aria-label="Close navigation" onClick={() => setMobileMenu(false)}>
             <X size={18} />
           </button>
         </div>
@@ -185,7 +221,6 @@ function App() {
             <span>Workspace</span>
             <strong>ZENITH Research</strong>
           </div>
-          <ChevronDown size={15} />
         </div>
 
         <div className="nav-label">WORKSPACE</div>
@@ -196,25 +231,21 @@ function App() {
           <a className="nav-item" href="#products" onClick={() => setMobileMenu(false)}>
             <Package size={18} /> Product intelligence
           </a>
-          <button className="nav-item" onClick={() => { setCopilotOpen(true); setMobileMenu(false); }}>
+          <button className="nav-item" onClick={() => showCopilot()}>
             <Sparkles size={18} /> AI Selection Copilot
-            <span className="nav-tag">NEW</span>
           </button>
-          <a className="nav-item" href="#evidence" onClick={() => setMobileMenu(false)}>
-            <Database size={18} /> Evidence library
-          </a>
-          <a className="nav-item" href="#audit" onClick={() => setMobileMenu(false)}>
+          <button className="nav-item" onClick={() => showCopilot("graph")}>
+            <Database size={18} /> Evidence graph
+          </button>
+          <button className="nav-item" onClick={() => showCopilot("override")}>
             <ShieldCheck size={18} /> Decision audit
-          </a>
+          </button>
         </nav>
 
         <div className="nav-label second-label">SYSTEM</div>
         <nav className="nav-list">
-          <a className="nav-item" href="#market">
+          <button className="nav-item" onClick={() => showCopilot("market")}>
             <TrendingUp size={18} /> Market signals
-          </a>
-          <button className="nav-item" onClick={() => alert("Settings are not configured in this prototype.")}>
-            <Settings size={18} /> Settings
           </button>
         </nav>
 
@@ -222,8 +253,8 @@ function App() {
           <div className="engine-status">
             <span className="status-dot" />
             <div>
-              <strong>Demo environment</strong>
-              <span>Prediction API not connected</span>
+              <strong>Prediction API</strong>
+              <span>{loading ? "Loading" : catalog ? "Connected" : "Unavailable"}</span>
             </div>
           </div>
           <div className="user-profile">
@@ -232,16 +263,15 @@ function App() {
               <strong>Team ZENITH</strong>
               <span>Research workspace</span>
             </div>
-            <Settings size={16} />
           </div>
         </div>
       </aside>
 
       {mobileMenu && <div className="mobile-backdrop" onClick={() => setMobileMenu(false)} />}
 
-      <main className="main-area" id="overview">
+      <main className="main-area" id="overview" inert={copilotOpen}>
         <header className="topbar">
-          <button className="icon-button mobile-menu-button" onClick={() => setMobileMenu(true)}>
+          <button className="icon-button mobile-menu-button" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}>
             <Menu size={20} />
           </button>
           <div className="breadcrumb">
@@ -250,120 +280,102 @@ function App() {
           <div className="topbar-actions">
             <label className="global-search">
               <Search size={16} />
-              <input placeholder="Search products..." value={search} onChange={e => setSearch(e.target.value)} />
-              <kbd>⌘ K</kbd>
+              <input aria-label="Search products" placeholder="Search products..." value={search} onChange={e => updateSearch(e.target.value)} />
             </label>
-            <button className="icon-button notification-button" aria-label="Notifications">
-              <Bell size={18} />
-              <i />
-            </button>
             <div className="top-avatar">HZ</div>
           </div>
         </header>
 
         <div className="page-content">
-          <div className="demo-banner">
-            <div className="demo-banner-icon"><Zap size={15} /></div>
-            <span><strong>Demonstration environment</strong> — All displayed product metrics are illustrative, not live model predictions.</span>
-            <span className="demo-banner-right">LOCAL PREVIEW</span>
+          {catalog?.mode === "synthetic_demo" && (
+            <div className="demo-banner"><Zap size={15} /> Synthetic judge demonstration · no official engine decisions</div>
+          )}
+          {loading && <p role="status">Loading products…</p>}
+          {catalogError && <div role="alert">
+            <p>{catalogError}</p><button className="filter-button" onClick={retryCatalog}>Retry catalog</button>
+          </div>}
+          <Opening demo={catalog?.mode === "synthetic_demo"} onTour={() => setTour(value => !value)} />
+          {tour && <section className="judge-tour" aria-label="Judge walkthrough">
+            <div><span className="design-kicker">GUIDED REVIEW · {tourStep + 1} / {journey.length}</span><h2>{step.title}</h2><p>{step.text}</p></div>
+            <div className="opening-actions">
+              {"target" in step ? <a className="design-primary" href={`#${step.target}`}>{step.action}</a> :
+                <button className="design-primary" onClick={() => showCopilot(step.view)}>{step.action}</button>}
+              <button className="design-text-button" disabled={tourStep === 0} onClick={() => setTourStep(value => value - 1)}>Back</button>
+              <button className="design-text-button" onClick={() => tourStep === journey.length - 1 ? setTour(false) : setTourStep(value => value + 1)}>
+                {tourStep === journey.length - 1 ? "Finish walkthrough" : "Next step"}</button>
+              <button aria-label="Close walkthrough" className="icon-button" onClick={() => setTour(false)}><X size={16}/></button>
+            </div>
+          </section>}
+          {catalog && (
+            <section className="workspace-strip" aria-label="Catalog summary">
+              <span><strong>{catalog.size.toLocaleString()}</strong> catalog products</span>
+              <span><strong>{catalog.scored.toLocaleString()}</strong> scored listings</span>
+              <label>Category <select value={category} onChange={event => {
+                setLoading(true); setCatalogError(""); setCategory(event.target.value); setPage(1);
+              }}><option value="">All categories</option>
+                {catalog.categories.map(value => <option key={value} value={value}>{value}</option>)}
+              </select></label>
+            </section>
+          )}
+          <div className="workspace-composition">
+            <Suspense fallback={<p role="status">Loading opportunity universe…</p>}>
+              <OpportunityMap products={products} selectedId={selectedId} onSelect={setSelectedId} />
+            </Suspense>
+            <div className="panel selected-panel" id="evidence">
+              <div className="panel-heading">
+                <div><div className="design-kicker">PRODUCT INSPECTOR</div><h2>Prediction details</h2></div>
+              </div>
+              {selectedProduct ? (
+                <>
+                  <div className="inspector-identity"><span>{selectedProduct.category}</span><h3>{selectedProduct.id}</h3></div>
+                  {selectedProduct.prediction && <div className="inspector-score">
+                    <span>Ranking score</span><strong>{selectedProduct.prediction.score.toFixed(4)}</strong>
+                    <meter min={0} max={1} value={selectedProduct.prediction.score} aria-label="Ranking score"/>
+                  </div>}
+                  <div className="selected-score-row">
+                    <div><span>Global rank</span><strong>{selectedProduct.rank ?? "Unavailable"}</strong></div>
+                    <div><span>Predicted tier</span><strong>{selectedProduct.prediction?.tier ?? "Unavailable"}</strong></div>
+                    <div><span>Engine decision</span><strong>{selectedProduct.prediction?.decision ?? "Unavailable"}</strong></div>
+                  </div>
+                  {selectedProduct.attributes && <p>{selectedProduct.attributes}</p>}
+                  {selectedProduct.prediction && <details className="snapshot">
+                    <summary>Prediction snapshot</summary>
+                    {selectedProduct.prediction.model && <p>Model: {selectedProduct.prediction.model}</p>}
+                    {selectedProduct.prediction.probabilities && <dl aria-label="Predicted tier probabilities">
+                      {selectedProduct.prediction.probabilities.map(entry => <div key={entry.tier}>
+                        <dt>Tier {entry.tier}</dt><dd>{(entry.value * 100).toFixed(1)}%</dd>
+                      </div>)}
+                    </dl>}
+                    <p>Trained through {selectedProduct.prediction.trainedThrough}</p>
+                    <p>{selectedProduct.prediction.run ?? "Artifact hash unavailable"}</p>
+                  </details>}
+                  <details className="snapshot">
+                    <summary>Compare on this catalog page</summary>
+                    <label>Comparison product <select value={comparison?.id ?? ""} onChange={event => setComparisonId(event.target.value)}>
+                      <option value="">Choose a listing</option>
+                      {products.filter(product => product.id !== selectedProduct.id).map(product =>
+                        <option key={product.id} value={product.id}>{product.id} · {product.category}</option>)}
+                    </select></label>
+                    {comparison && <dl aria-label="Comparison prediction">
+                      <dt>Ranking score</dt><dd>{comparison.prediction?.score.toFixed(4) ?? "Unavailable"}</dd>
+                      <dt>Global rank</dt><dd>{comparison.rank ?? "Unavailable"}</dd>
+                      <dt>Engine decision</dt><dd>{comparison.prediction?.decision ?? "Unavailable"}</dd>
+                    </dl>}
+                  </details>
+                  <div className="inspector-assessment">
+                    <span>Copilot recommendation</span>
+                    <strong>{assessment?.conclusion.toUpperCase() ?? "Review pending"}</strong>
+                    {assessment?.uncertainty && <p>{assessment.uncertainty.reasons.join(" ")}</p>}
+                    <button className="design-text-button" onClick={() => showCopilot(assessment ? "graph" : "chat")}>
+                      {assessment ? "Inspect evidence" : "Review in Copilot"} <ArrowDownRight size={14}/>
+                    </button>
+                  </div>
+                </>
+              ) : <p>Select a catalog product.</p>}
+            </div>
+
           </div>
-
-          <section className="page-heading">
-            <div>
-              <div className="eyebrow"><span className="eyebrow-line" /> PRODUCT INTELLIGENCE</div>
-              <h1>Decision <span>intelligence.</span></h1>
-              <p>Understand product potential. Make evidence-aware decisions.</p>
-            </div>
-            <button className="copilot-button" onClick={() => setCopilotOpen(true)}>
-              <Sparkles size={16} /> Ask NOVARITHM <span>↗</span>
-            </button>
-          </section>
-
-          <section className="metrics-grid">
-            <div className="metric-card">
-              <div className="metric-top"><span>Products analyzed</span><div className="metric-icon"><Package size={17} /></div></div>
-              <div className="metric-value">3,000</div>
-              <div className="metric-foot"><span className="metric-positive"><ArrowUpRight size={14} /> 12.8%</span><span>vs previous batch · illustrative</span></div>
-              <div className="metric-spark spark-one"><span /><span /><span /><span /><span /><span /><span /></div>
-            </div>
-            <div className="metric-card">
-              <div className="metric-top"><span>High-potential products</span><div className="metric-icon green"><TrendingUp size={17} /></div></div>
-              <div className="metric-value">184</div>
-              <div className="metric-foot"><span className="metric-positive"><ArrowUpRight size={14} /> 8.4%</span><span>illustrative batch signal</span></div>
-              <div className="metric-spark spark-two"><span /><span /><span /><span /><span /><span /><span /></div>
-            </div>
-            <div className="metric-card">
-              <div className="metric-top"><span>Decision distribution</span><div className="metric-icon amber"><ShieldCheck size={17} /></div></div>
-              <div className="metric-value">68<span className="metric-unit">%</span></div>
-              <div className="metric-foot"><span className="metric-neutral">ALLOW</span><span>illustrative decisions</span></div>
-              <div className="metric-spark spark-three"><span /><span /><span /><span /><span /><span /><span /></div>
-            </div>
-            <div className="metric-card">
-              <div className="metric-top"><span>Evidence coverage</span><div className="metric-icon purple"><Database size={17} /></div></div>
-              <div className="metric-value">92.4<span className="metric-unit">%</span></div>
-              <div className="metric-foot"><span className="metric-neutral">DEMO ONLY</span><span>not a measured system result</span></div>
-              <div className="metric-spark spark-four"><span /><span /><span /><span /><span /><span /><span /></div>
-            </div>
-          </section>
-
-          <section className="analytics-grid">
-            <div className="panel trend-panel">
-              <div className="panel-heading">
-                <div>
-                  <div className="panel-kicker">PERFORMANCE OVERVIEW</div>
-                  <h2>Product potential trend</h2>
-                  <p>Illustrative category-level signal over time</p>
-                </div>
-                <button className="select-button">Last 12 months <ChevronDown size={14} /></button>
-              </div>
-              <div className="chart-legend"><span className="legend-dot" /> Potential index <span className="legend-note">Illustrative values</span></div>
-              <div className="trend-chart">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={trendData} margin={{ top: 10, right: 8, left: -22, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#ff654f" stopOpacity={0.22} />
-                        <stop offset="95%" stopColor="#ff654f" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid stroke="#252d2d" vertical={false} strokeDasharray="3 5" />
-                    <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: "#788581", fontSize: 11 }} dy={10} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: "#788581", fontSize: 11 }} />
-                    <Tooltip contentStyle={{ background: "#151d1b", border: "1px solid #34433e", borderRadius: 10, color: "#fff" }} />
-                    <Area type="monotone" dataKey="score" stroke="#ff654f" strokeWidth={2.5} fill="url(#trendFill)" />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="panel decision-panel">
-              <div className="panel-heading">
-                <div>
-                  <div className="panel-kicker">OPERATIONAL DECISIONS</div>
-                  <h2>Decision overview</h2>
-                  <p>Illustrative recommendation mix</p>
-                </div>
-                <button className="more-button">···</button>
-              </div>
-              <div className="donut-wrap">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={decisionData} dataKey="value" nameKey="name" innerRadius={57} outerRadius={76} paddingAngle={4} stroke="none">
-                      {decisionData.map(entry => <Cell key={entry.name} fill={entry.color} />)}
-                    </Pie>
-                  </PieChart>
-                </ResponsiveContainer>
-                <div className="donut-center"><strong>68%</strong><span>ALLOW</span></div>
-              </div>
-              <div className="decision-legend">
-                <div><span className="legend-dot allow-dot" /> Allow <strong>68%</strong></div>
-                <div><span className="legend-dot reject-dot" /> Reject <strong>32%</strong></div>
-              </div>
-              <div className="decision-foot"><ShieldCheck size={14} /> Actual decisions require the official cost-sensitive policy.</div>
-            </div>
-          </section>
-
-          <OpportunityMap />
+          <Granularity/>
 
           <section className="panel products-panel" id="products">
             <div className="panel-heading products-heading">
@@ -373,71 +385,60 @@ function App() {
                 <p>Explore product potential and inspect individual recommendations.</p>
               </div>
               <div className="table-actions">
-                <label className="table-search"><Search size={15} /><input placeholder="Find a product..." value={search} onChange={e => setSearch(e.target.value)} /></label>
-                <button className="filter-button" onClick={() => setFilter(filter === "ALL" ? "ALLOW" : filter === "ALLOW" ? "REJECT" : "ALL")}>
-                  <Filter size={15} /> {filter === "ALL" ? "All decisions" : filter}
-                </button>
+                <label className="table-search"><Search size={15} /><input aria-label="Find a product" placeholder="Find a product..." value={search} onChange={e => updateSearch(e.target.value)} /></label>
               </div>
             </div>
+            <label className="design-kicker">Sort this page <select value={sort} onChange={event => setSort(event.target.value === "category" ? "category" : "rank")}>
+              <option value="rank">Global rank</option><option value="category">Category</option>
+            </select></label>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>PRODUCT</th><th>CATEGORY</th><th>POTENTIAL SCORE</th><th>ESTIMATED TIER</th><th>DECISION</th><th>CONFIDENCE</th><th />
+                    <th>PRODUCT</th><th>CATEGORY</th><th>POTENTIAL SCORE</th><th>ESTIMATED TIER</th><th>DECISION</th><th>GLOBAL RANK</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredProducts.map(product => (
-                    <tr key={product.id} className={selectedId === product.id ? "selected-row" : ""} onClick={() => setSelectedId(product.id)}>
-                      <td><div className="product-name-cell"><div className="product-symbol"><Package size={16} /></div><div><strong>{product.name}</strong><span>{product.id}</span></div></div></td>
-                      <td className="muted-cell">{product.category}</td>
-                      <td><div className="score-cell"><strong>{product.score.toFixed(2)}</strong><div className="score-track"><span style={{ width: `${product.score * 100}%` }} /></div></div></td>
-                      <td><span className={`tier tier-${product.tier.toLowerCase()}`}>{product.tier}</span></td>
-                      <td><span className={`decision-badge ${product.decision.toLowerCase()}`}><span />{product.decision}</span></td>
-                      <td className="muted-cell">{product.confidence}</td>
-                      <td><span className="row-arrow">↗</span></td>
+                  {tableProducts.map(product => (
+                    <tr key={product.id} className={selectedId === product.id ? "selected-row" : ""}>
+                      <td><button className="filter-button" aria-pressed={selectedId === product.id} onClick={() => setSelectedId(product.id)}>{product.id}</button></td>
+                      <td>{product.category}</td>
+                      <td>{product.prediction?.score.toFixed(4) ?? "Unavailable"}</td>
+                      <td>{product.prediction?.tier ?? "Unavailable"}</td>
+                      <td>{product.prediction?.decision ?? "Unavailable"}</td>
+                      <td>{product.rank ?? "Unavailable"}</td>
                     </tr>
                   ))}
-                  {filteredProducts.length === 0 && <tr><td colSpan={7} className="empty-state">No matching demonstration products.</td></tr>}
+                  {!loading && !catalogError && products.length === 0 && <tr><td colSpan={6} className="empty-state">No matching products.</td></tr>}
                 </tbody>
               </table>
             </div>
-            <div className="table-footer"><span>Showing {filteredProducts.length} illustrative products</span><button onClick={() => { setSearch(""); setFilter("ALL"); }}>Reset filters <ArrowDownRight size={14} /></button></div>
+            <div className="table-footer">
+              <span>{catalog?.total ?? 0} matching products</span>
+              <button disabled={loading || page === 1} onClick={() => goToPage(page - 1)}>Previous</button>
+              <button disabled={loading || page * 15 >= (catalog?.total ?? 0)} onClick={() => goToPage(page + 1)}>Next</button>
+              <button onClick={() => updateSearch("")}>Clear search <ArrowDownRight size={14} /></button>
+            </div>
           </section>
 
           <section className="bottom-grid">
-            <div className="panel selected-panel" id="evidence">
-              <div className="panel-heading">
-                <div><div className="panel-kicker">SELECTED PRODUCT</div><h2>Decision details</h2></div>
-                <span className="demo-pill">DEMO</span>
-              </div>
-              <div className="selected-product">
-                <div className="selected-product-icon"><Package size={24} /></div>
-                <div className="selected-product-copy"><strong>{selectedProduct.name}</strong><span>{selectedProduct.id} · {selectedProduct.category}</span></div>
-                <div className={`decision-badge ${selectedProduct.decision.toLowerCase()}`}><span />{selectedProduct.decision}</div>
-              </div>
-              <div className="selected-score-row"><div><span>Potential score</span><strong>{selectedProduct.score.toFixed(2)}</strong></div><div><span>Estimated tier</span><strong>{selectedProduct.tier}</strong></div><div><span>Confidence</span><strong>{selectedProduct.confidence}</strong></div></div>
-              <div className="factor-title">Illustrative contributing factors</div>
-              <div className="factor-list">{selectedProduct.factors.map((factor) => <div key={factor}><CheckCircle2 size={15} />{factor}</div>)}</div>
-              <div className="evidence-note"><CircleHelp size={15} /> These factors are examples only. Actual model explanations are not connected yet.</div>
-            </div>
-
             <div className="panel copilot-card" id="market">
-              <div className="copilot-card-top"><div className="copilot-orb"><Sparkles size={21} /></div><span className="demo-pill">PROTOTYPE</span></div>
+              <div className="copilot-card-top"><div className="copilot-orb"><Sparkles size={21} /></div></div>
               <div className="panel-kicker">INTELLIGENCE ASSISTANT</div>
               <h2>Go beyond the prediction.</h2>
               <p>Question a recommendation, inspect its evidence and understand the uncertainty behind a decision.</p>
               <div className="suggestion-list">
-                <button onClick={() => { setQuestion("Why was this product recommended?"); setCopilotOpen(true); }}>Why was this product recommended? <span>↗</span></button>
-                <button onClick={() => { setQuestion("Show the supporting evidence and dates."); setCopilotOpen(true); }}>Show supporting evidence and dates <span>↗</span></button>
+                <button onClick={() => { setQuestion("Why was this product recommended?"); showCopilot(); }}>Why was this product recommended? <span>↗</span></button>
+                <button onClick={() => { showCopilot("market"); }}>Find market evidence <span>↗</span></button>
+                <button onClick={() => { setQuestion("Show the supporting evidence and dates."); showCopilot(); }}>Show supporting evidence and dates <span>↗</span></button>
               </div>
-              <button className="copilot-open-button" onClick={() => setCopilotOpen(true)}>Open AI Selection Copilot <Sparkles size={15} /></button>
+              <button className="copilot-open-button" onClick={() => showCopilot()}>Open AI Selection Copilot <Sparkles size={15} /></button>
             </div>
           </section>
 
           <footer className="app-footer">
             <span>© 2026 NOVARITHM · TEAM ZENITH</span>
-            <span><span className="footer-dot" /> Local development environment</span>
+
             <span>Evidence-adaptive decision intelligence</span>
           </footer>
         </div>
@@ -445,12 +446,32 @@ function App() {
 
       {copilotOpen && (
         <div className="copilot-overlay" onClick={() => setCopilotOpen(false)}>
-          <section className="copilot-drawer" onClick={e => e.stopPropagation()}>
+          <section className="copilot-drawer" ref={drawer} role="dialog" aria-modal="true"
+            aria-labelledby="copilot-title" onClick={event => event.stopPropagation()}
+            onKeyDown={event => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setCopilotOpen(false);
+              }
+              if (event.key !== "Tab") return;
+              const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(
+                "button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary"
+              )].filter(control => control.getClientRects().length);
+              const first = controls[0];
+              const last = controls.at(-1);
+              if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last?.focus();
+              } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first?.focus();
+              }
+            }}>
             <header className="drawer-header">
               <div className="drawer-title">
                 <div className="copilot-orb small"><Sparkles size={17} /></div>
                 <div>
-                  <strong>NOVARITHM Copilot</strong>
+                  <strong id="copilot-title">NOVARITHM Copilot</strong>
                   <span>
                     {import.meta.env.VITE_API_BASE_URL
                       ? "API configured · connection checked on request"
@@ -458,17 +479,48 @@ function App() {
                   </span>
                 </div>
               </div>
-              <button className="icon-button" onClick={() => setCopilotOpen(false)}>
+              <button className="icon-button" aria-label="Close Copilot" onClick={() => setCopilotOpen(false)}>
                 <X size={19} />
               </button>
             </header>
 
             <div className="drawer-context">
               <span>ACTIVE PRODUCT</span>
-              <strong>{selectedProduct.name}</strong>
-              <small>{selectedProduct.id} · {selectedProduct.decision} · Demonstration record</small>
+              <strong>{selectedProduct?.id ?? "Select a product"}</strong>
+              <small>
+                Rank {selectedProduct?.rank ?? "unavailable"} · Score {selectedProduct?.prediction?.score.toFixed(4) ?? "unavailable"}
+                {" · "}{selectedProduct?.prediction?.decision ?? "Engine decision unavailable"}
+              </small>
             </div>
 
+            <nav className="copilot-tool-nav" aria-label="Copilot views">
+              <button className="filter-button" aria-pressed={tool === "chat"} onClick={() => setTool("chat")}>Chat</button>
+              <button className="filter-button" aria-pressed={tool === "override"} onClick={() => setTool("override")}>Override and audit</button>
+              <button className="filter-button" aria-pressed={tool === "graph"} onClick={() => setTool("graph")}>Evidence graph</button>
+              <button className="filter-button" aria-pressed={tool === "market"} onClick={() => setTool("market")}>Macro research</button>
+            </nav>
+            {copilotLoading && tool !== "chat" && <p className="copilot-tool-status" role="status">Waiting for backend…</p>}
+            {toolError && <p className="copilot-tool-error" role="alert">{toolError}</p>}
+            {tool === "override" && selectedProduct && (
+              <OperatorOverride key={context} assessment={assessments[context]}
+                origins={origins[context] ?? {}} busy={copilotLoading}
+                engineDecision={selectedProduct.prediction?.decision} onReview={() => runTurn()} onOverride={runTurn} />
+            )}
+            {tool === "graph" && selectedProduct && (
+              assessments[context] ? <>
+                <EvidenceReview key={context} assessment={assessments[context]} busy={copilotLoading} onTurn={runTurn} />
+                <EvidenceGraph assessment={assessments[context]} />
+              </> : (
+                <section className="copilot-tool">
+                  <button className="filter-button" disabled={copilotLoading} onClick={() => void runTurn()}>Load assessment graph</button>
+                </section>
+              )
+            )}
+            {tool === "market" && selectedProduct && (
+              <MarketResearch assessment={assessments[context]} busy={copilotLoading}
+                onRetrieve={() => void runTurn({ action: "market" })} />
+            )}
+            {tool === "chat" && <>
             <div className="chat-messages" aria-live="polite">
               {messages.map((message, index) => (
                 <div key={index} className={`chat-message ${message.role}`}>
@@ -477,11 +529,16 @@ function App() {
                   )}
 
                   <div className="chat-message-content">
-                    <div className="chat-bubble">{message.text}</div>
+                    <div className="chat-bubble" style={{ whiteSpace: "pre-line" }}>{message.text}</div>
+                    {message.details && <details className="snapshot">
+                      <summary>Technical details</summary>
+                      <p style={{ whiteSpace: "pre-line" }}>{message.details}</p>
+                    </details>}
 
                     {message.evidence && message.evidence.length > 0 && (
-                      <div className="chat-evidence">
-                        <div className="chat-section-label">RETURNED EVIDENCE</div>
+                      <details className="chat-evidence">
+                        <summary>Sources · {message.evidence.length}</summary>
+                        <button className="filter-button" onClick={() => setTool("graph")}>Open evidence graph</button>
                         {message.evidence.map((item, evidenceIndex) => (
                           <article className="chat-evidence-card"
                             key={`${item.source_id}-${evidenceIndex}`}>
@@ -504,7 +561,7 @@ function App() {
                             {item.excerpt && <p>{item.excerpt}</p>}
                           </article>
                         ))}
-                      </div>
+                      </details>
                     )}
 
                     {message.uncertainty && (
@@ -548,10 +605,14 @@ function App() {
             </div>
 
             <div className="drawer-disclaimer">
-              Responses and evidence must come from the configured backend.
-              No demonstration predictions are used as live answers.
+              Copilot assesses listing eligibility separately from the engine decision.
             </div>
 
+            <div className="copilot-prompts" aria-label="Suggested questions">
+              {["Why this recommendation?", "Check the size chart", "Show contradictions"].map(prompt => (
+                <button key={prompt} className="filter-button" disabled={copilotLoading || !selectedProduct} onClick={() => void runTurn(prompt)}>{prompt}</button>
+              ))}
+            </div>
             <form className="chat-composer" onSubmit={e => {
               e.preventDefault();
               void sendQuestion();
@@ -559,13 +620,15 @@ function App() {
               <input
                 value={question}
                 onChange={e => setQuestion(e.target.value)}
+                aria-label="Ask about this recommendation"
                 placeholder="Ask about this recommendation..."
-                disabled={copilotLoading}
+                disabled={copilotLoading || !selectedProduct}
               />
-              <button type="submit" disabled={!question.trim() || copilotLoading}>
+              <button type="submit" aria-label="Send question" disabled={!question.trim() || copilotLoading || !selectedProduct}>
                 <ArrowUpRight size={18} />
               </button>
             </form>
+            </>}
           </section>
         </div>
       )}
