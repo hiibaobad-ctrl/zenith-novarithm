@@ -1,0 +1,98 @@
+.copilot-tool-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .75rem 1rem;
+}
+
+.copilot-tool-nav [aria-pressed="true"] {
+  border-color: #ff9485;
+}
+
+.copilot-tool {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 1rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.copilot-tool-error {
+  padding: .5rem 1rem;
+  color: #ff9485;
+}
+
+.override-form,
+.override-form label {
+  display: grid;
+  gap: .5rem;
+}
+
+.override-form select,
+.override-form textarea {
+  width: 100%;
+  padding: .5rem;
+  background: #171d1b;
+  border: 1px solid #574d49;
+  border-radius: .35rem;
+  color: inherit;
+}
+
+.copilot-records {
+  display: grid;
+  gap: .5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-claim {
+  display: grid;
+  gap: .5rem;
+  padding: .75rem;
+  border: 1px solid #373b39;
+  border-radius: .5rem;
+}
+
+.graph-claim .evidence-status {
+  justify-self: start;
+}
+
+.graph-edge {
+  display: grid;
+  gap: .25rem;
+  padding-left: .5rem;
+  border-left: 2px solid #574d49;
+}
+
+.graph-edge > span {
+  font-size: .8rem;
+  color: #eab66f;
+}
+
+.market-dates {
+  display: grid;
+  gap: .4rem;
+  margin: 0;
+}
+
+.market-dates dd {
+  margin: 0;
+}
+
+.copilot-tool-status {
+  padding: .5rem 1rem;
+}
+
+@media (max-width: 760px) {
+  .sidebar:not(.sidebar-open) {
+    visibility: hidden;
+  }
+
+  .selected-score-row,
+  .table-footer {
+    flex-wrap: wrap;
+  }
+}
